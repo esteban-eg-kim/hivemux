@@ -325,13 +325,16 @@ def clean_env():
         os.environ.pop(k, None)
 
 
-def switch(argv):
+def switch(argv, carry=None):
     """Start again through bin/hivemux-claude on the key the project goes on with now; the SDK conversation is
-    resumed there (sdk_file) / 프로젝트가 지금 이어 갈 키로 bin/hivemux-claude 를 거쳐 다시 시작한다. 거기서 SDK 대화를
-    재개한다 (sdk_file)"""
+    resumed there (sdk_file). The prompt it started with was sent already; carry (a message typed meanwhile) is
+    sent there instead / 프로젝트가 지금 이어 갈 키로 bin/hivemux-claude 를 거쳐 다시 시작한다. 거기서 SDK 대화를
+    재개한다 (sdk_file). 시작할 때의 프롬프트는 이미 보냈다. 대신 carry (그 사이 입력한 메시지) 를 거기서 보낸다"""
+    vals, bools, _ = parse(argv)
+    args = [x for k, v in vals.items() for x in (k, v)] + bools + ([carry] if carry else [])
     clean_env()
     hc = os.path.join(HERE, "hivemux-claude")
-    os.execv(hc, [hc, *argv])
+    os.execv(hc, [hc, *args])
 
 
 def pending_file(sid):
@@ -394,9 +397,9 @@ def settle(sid):
         pass
 
 
-def go_back(sid, argv):
-    """exec Claude Code on the conversation, asked to read what was done meanwhile
-    그 대화의 Claude Code 를 exec 한다. 그 사이 한 일을 먼저 읽게 한다"""
+def go_back(sid, argv, carry=None):
+    """exec Claude Code on the conversation, asked to read what was done meanwhile, then carry (a message typed
+    meanwhile) / 그 대화의 Claude Code 를 exec 한다. 그 사이 한 일을 먼저 읽게 하고, carry (그 사이 입력한 메시지) 를 보낸다"""
     vals, bools, _ = parse(argv)
     args = []
     for k, v in vals.items():
@@ -423,6 +426,11 @@ def go_back(sid, argv):
                            f"While this conversation was stopped (its subscription could not be used), the work went on "
                            f"through the API (Agent SDK). What was done is in {kept}. Read it first, tell me briefly where "
                            "things stand, then go on."))
+    if carry:
+        if args and args[-1] and not args[-1].startswith("-") and sid and os.path.exists(back):
+            args[-1] += "\n\n" + carry
+        else:
+            args.append(carry)
     clean_env()
     hc = os.path.join(HERE, "hivemux-claude")
     os.execv(hc, [hc, *args])
@@ -495,6 +503,56 @@ def diet_plan(pane, sid):
             f.write(f"{int(time.time())}\t{sid}\tsdk\t{b}\t{a}\n")
 
     return {"line": line, **plain_notes(sid), "log": write}
+
+
+# ── cost / 비용 ──
+
+COSTS = os.path.join(DATA, "sdk", "cost")
+_key_total = {}
+
+
+def add_cost(acc, cost, sid):
+    """Each answer's cost into the key's ledger, shared by every pane on it (<acc>.tsv: epoch, USD, conversation)
+    답마다의 비용을 그 키의 장부에 적는다. 그 키로 도는 모든 칸이 함께 쓴다 (<acc>.tsv: 시각, 달러, 대화)"""
+    if not acc or cost <= 0:
+        return
+    try:
+        os.makedirs(COSTS, exist_ok=True)
+        with open(os.path.join(COSTS, f"{acc}.tsv"), "a") as f:
+            f.write(f"{int(time.time())}\t{cost:.6f}\t{sid or '-'}\n")
+    except OSError:
+        pass
+
+
+def key_total(acc):
+    """All the key's API terminals spent since its ledger began (read again only when it changed, at most every 2s)
+    그 키의 API 터미널들이 장부를 쓰기 시작한 뒤 쓴 합 (바뀌었을 때만, 2초에 한 번까지 다시 읽는다)"""
+    if not acc:
+        return None
+    now = time.time()
+    at, sig, total = _key_total.get(acc, (0.0, None, None))
+    if now - at < 2:
+        return total
+    path = os.path.join(COSTS, f"{acc}.tsv")
+    try:
+        st_ = os.stat(path)
+        new = (st_.st_size, st_.st_mtime)
+    except OSError:
+        _key_total[acc] = (now, None, None)
+        return None
+    if new != sig:
+        total = 0.0
+        try:
+            with open(path) as f:
+                for ln in f:
+                    try:
+                        total += float(ln.split("\t")[1])
+                    except (IndexError, ValueError):
+                        pass
+        except OSError:
+            pass
+    _key_total[acc] = (now, new, total)
+    return total
 
 
 def usage_tokens(u):
@@ -1306,7 +1364,7 @@ async def run(argv):
     # takes it in at its next step); the answer prints above the prompt
     # 일하는 동안에도 입력창이 있다 (Claude Code 처럼): 그때 보낸 것은 하던 일에 들어간다 (SDK 가 다음 걸음에 받는다).
     # 답은 입력창 위에 찍힌다
-    st = {"total": 0.0, "first": bool(intro), "busy": False, "t0": 0.0, "doing": "", "back": False, "done": False,
+    st = {"total": 0.0, "conn_cost": 0.0, "first": bool(intro), "busy": False, "t0": 0.0, "doing": "", "back": False, "done": False,
           "switch": False, "img": 0, "pasted": {}, "ctx": 0, "ctx_first": 0, "diet": "", "diet_before": 0,
           "diet_start": False, "next": None, "clear": False, "asked": [], "shown": [], "client": None,
           "verb": DOING[0], "tokens": {}, "interrupted": False, "model": model_name(model[0]),
@@ -1492,6 +1550,44 @@ async def run(argv):
     for seq in ("\x1b[27;2;13~", "\x1b[13;2u"):
         ANSI_SEQUENCES[seq] = Keys.ControlJ
 
+    # replies of the terminal to queries of another program on the pane (Claude Code before, a ! command), late:
+    # read as keys they were an Esc (stopping the work) and "[?2026;2$y" in the line. Not the cursor position report
+    # (…R), which prompt_toolkit asks for itself
+    # 칸의 다른 프로그램 (앞서 돈 Claude Code, ! 명령) 이 물은 것에 터미널이 늦게 한 답: 키로 읽으면 Esc (하던 일을
+    # 멈춤) 와 줄에 "[?2026;2$y" 가 된다. 커서 위치 답 (…R) 은 prompt_toolkit 이 직접 묻는 것이라 두지 않는다
+    from prompt_toolkit.input.vt100_parser import Vt100Parser
+    if not getattr(Vt100Parser, "_hm_reports", False):
+        reports = re.compile(r"\x1b\[\?[\d;]*\$y"            # DECRPM: a mode / 모드
+                             r"|\x1b\[[\d;]*\$y"
+                             r"|\x1b\[[?>=][\d;]*c"           # device attributes / 장치 속성
+                             r"|\x1b\[\?\d+u"                 # kitty keyboard flags / kitty 키보드
+                             r"|\x1bP[^\x1b]*\x1b\\"          # DCS (XTVERSION, XTGETTCAP, DECRQSS)
+                             r"|\x1b\](?:4;\d+|1[0-9]);[^\x07\x1b]*(?:\x07|\x1b\\)")   # OSC colours / 색
+        # Ctrl/Alt with a letter as tmux sends it with extended keys (xterm's "\x1b[27;5;99~" and the CSI u form),
+        # which prompt_toolkit does not know; in the Korean input mode the letter is a Hangul jamo (Ctrl+C is
+        # "\x1b[27;5;12618~", ㅊ): the key under it on the 2-set layout
+        # 확장 키로 tmux 가 보내는 Ctrl/Alt + 글자 (xterm 형식 "\x1b[27;5;99~" 와 CSI u 형식). prompt_toolkit 이 모른다.
+        # 한글 입력 모드에서는 글자가 자모다 (Ctrl+C 가 "\x1b[27;5;12618~", ㅊ): 두벌식에서 그 자리의 키
+        jamo = dict(zip("ㅂㅈㄷㄱㅅㅛㅕㅑㅐㅔㅁㄴㅇㄹㅎㅗㅓㅏㅣㅋㅌㅊㅍㅠㅜㅡㅃㅉㄸㄲㅆㅒㅖ",
+                        "qwertyuiopasdfghjklzxcvbnmqwertop"))
+        modkey = re.compile(r"\x1b\[27;(\d+);(\d+)~|\x1b\[(\d+);(\d+)u")
+
+        def plain(m):
+            mod, cp = (int(m.group(1)), int(m.group(2))) if m.group(1) else (int(m.group(4)), int(m.group(3)))
+            if not 0 < cp < 0x110000:
+                return m.group(0)
+            if mod == 2 and cp >= 32 and cp != 127:
+                return chr(cp)          # Shift with a character (Shift+Space): the character / Shift + 글자: 그 글자
+            ch = jamo.get(chr(cp), chr(cp).lower())
+            if not ("a" <= ch <= "z") or mod not in (3, 5, 6, 7):
+                return m.group(0)
+            ctrl = chr(ord(ch) & 0x1f) if mod in (5, 6, 7) else ch
+            return ("\x1b" if mod in (3, 7) else "") + ctrl
+
+        feed = Vt100Parser.feed
+        Vt100Parser.feed = lambda self, data: feed(self, modkey.sub(plain, reports.sub("", data)))
+        Vt100Parser._hm_reports = True
+
     @keys.add("escape", "enter")
     @keys.add("c-j")
     def _(event):
@@ -1541,6 +1637,9 @@ async def run(argv):
             if st["ctx"]:
                 parts.append(f"{GRAY}{st['ctx'] // 1000}K")
             parts.append(f"{GRAY}${st['total']:.2f}")
+            all_ = key_total(key)
+            if all_ is not None:
+                parts.append(f"{GRAY}{key} " + tr("합계", "total") + f" ${all_:.2f}")
             if st["busy"]:
                 parts.append(f"{GRAY}esc to interrupt")
             s = f"{GRAY} · ".join(parts)
@@ -1675,6 +1774,13 @@ async def run(argv):
                         st["shown"].append(b.text.strip())
                     elif isinstance(b, ToolUseBlock):
                         tx.tool_use(b.id, b.name, b.input)
+                # the key's credit gone: it does not move by itself, the user picks another account
+                # 키의 크레딧이 떨어짐: 스스로 옮기지 않는다. 사용자가 다른 계정을 고른다
+                said = " ".join(b.text for b in m.content if isinstance(b, TextBlock))
+                if getattr(m, "error", None) == "billing_error" or "credit balance is too low" in said.lower():
+                    tx.system(tr(f"크레딧 소진 ({key or 'API 키'}): 계정을 바꾸세요. 이 프로젝트의 계정을 바꾸면 그 계정으로 옮겨 이어 갑니다.",
+                                 f"Credit used up ({key or 'API key'}): change the account. Set this project to another "
+                                 "account and it moves there and goes on."), RED)
                 st["doing"] = tx.doing()
             elif isinstance(m, UserMessage) and isinstance(m.content, list):
                 for b in m.content:
@@ -1683,8 +1789,14 @@ async def run(argv):
                 st["doing"] = tx.doing()
             elif isinstance(m, ResultMessage):
                 tx.end()
-                cost = m.total_cost_usd or 0.0
+                # total_cost_usd is the connection's so far, not the turn's: the turn is what it grew by (from 0
+                # on a new connection or after a reset) / total_cost_usd 는 그 연결에서 지금까지의 합이지 턴의 것이
+                # 아니다: 턴은 늘어난 만큼 (새 연결이나 초기화 뒤에는 0 부터)
+                so_far = m.total_cost_usd or 0.0
+                cost = so_far - st["conn_cost"] if so_far >= st["conn_cost"] else so_far
+                st["conn_cost"] = so_far
                 st["total"] += cost
+                add_cost(key, cost, sid)
                 if m.is_error and not st["interrupted"]:
                     tx.reply(f"{RED}{fit(str(m.result or m.subtype), cols() - 8)}{RST}")
                 tx.note("", f"{GRAY}✻ {random.choice(DONE)} for {took(time.time() - st['t0'])} · ${cost:.3f}{RST}")
@@ -1741,6 +1853,14 @@ async def run(argv):
         held = held and not over
         st["diet"] = "pending" if held else "go"
 
+    def moving_to():
+        """'back' (the subscription can be used again), 'switch' (the project set to another API key) or nothing
+        'back' (구독을 다시 쓸 수 있다), 'switch' (프로젝트가 다른 API 키로 바뀜), 아니면 빈 값"""
+        if can_go_back():
+            return "back"
+        w = wanted_key()
+        return "switch" if key and w and w != key else ""
+
     async def watch_back():
         tick = 0
         while True:
@@ -1758,13 +1878,12 @@ async def run(argv):
                     if session.app.is_running:
                         session.app.exit(result="")
                     continue
-            if tick % 4:
-                continue
-            # the subscription back: Claude Code. The project set to another API key: start again on it
-            # 구독이 돌아옴: Claude Code 로. 프로젝트가 다른 API 키로 바뀜: 그 키로 다시 시작
-            w = wanted_key()
-            if can_go_back() or (key and w and w != key):
-                st["back" if can_go_back() else "switch"] = True
+            # the subscription back: Claude Code. The project set to another API key: start again on it (each
+            # tick: the one who changed it is waiting for it)
+            # 구독이 돌아옴: Claude Code 로. 프로젝트가 다른 API 키로 바뀜: 그 키로 다시 시작 (매번: 바꾼 사람이 기다린다)
+            moving = moving_to()
+            if moving:
+                st[moving] = True
                 if session.app.is_running:
                     session.app.exit(result="")
                 return
@@ -1893,6 +2012,7 @@ async def run(argv):
         while not st["back"] and not st["done"] and not st["switch"]:
             st["clear"] = False
             async with ClaudeSDKClient(options=options()) as client:
+                st["conn_cost"] = 0.0
                 st["client"] = client
                 try:
                     # ours, then the SDK's own (its slash commands, skills, the project's commands), with what they do
@@ -1943,6 +2063,16 @@ async def run(argv):
                         if is_cmd and len(descs) > len(commands()) and text.split()[0] not in descs:
                             tx.reply(f"{GRAY}Unknown slash command: {text.split()[0]} (/help){RST}")
                             continue
+                        # the account changed and not moved yet (it moves only when idle): not sent on the old one
+                        # (its credit may be gone), but carried to where it goes
+                        # 계정이 바뀌었는데 아직 옮기지 않았다 (쉬는 동안에만 옮긴다): 옛 계정 (크레딧이 떨어졌을 수
+                        # 있다) 으로 보내지 않고 옮겨 갈 곳으로 가져간다
+                        moving = moving_to()
+                        if moving:
+                            for mark, data in st["pastes"].items():
+                                text = text.replace(mark, data)
+                            st[moving], st["carry"] = True, "\n\n".join(st["bash_ctx"] + [text])
+                            break
                         await send(client, text)
                     tg.cancel_scope.cancel()
             st["client"], st["busy"] = None, False
@@ -1950,11 +2080,11 @@ async def run(argv):
                 diet_fresh()
     if st["back"]:
         print("\n" + tr("Claude Code 로 돌아갑니다…", "Going back to Claude Code…"), flush=True)
-        go_back(sid, argv)
+        go_back(sid, argv, st.get("carry"))
     if st["switch"]:
         print("\n" + tr(f"이어 갈 API 키가 {wanted_key()} 로 바뀌었습니다. 그 키로 대화를 이어 갑니다…",
                          f"The API key to go on with is now {wanted_key()}. Going on with the conversation on it…"), flush=True)
-        switch(argv)
+        switch(argv, st.get("carry"))
 
 
 def main(argv):

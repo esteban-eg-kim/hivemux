@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+- The API terminal no longer types a terminal's reply into its line ("[?2026;2$y" and the like, sometimes after
+  Claude Code ran on the pane). Read as keys it was also an Esc, which stopped the work under way, and a line not
+  empty kept it from moving to another API key or back to Claude Code.
+- Ctrl and Alt with a letter work in the API terminal in the Korean input mode too: Ctrl+C typed
+  "[27;5;12618~" into the line (tmux sends the key as the Hangul letter on it), and so did Ctrl with any letter
+  when tmux sent it in its extended form. Shift+Space is a space ("[27;2;32~" before, with an Esc that stopped
+  the work under way).
+- The API terminal moves as soon as its project is set to another account (it looked every 20 seconds), and a
+  message sent before it moved goes to the new account instead of the old one, whose credit may be gone ("Credit
+  balance is too low").
+- The API terminal's cost is right: it added up the SDK's running total at every answer, as if each were the
+  turn's own, so the sum under the prompt and the cost after each answer grew far beyond what was spent.
+- Under the prompt the API terminal also shows what all its API key's terminals have spent ("jijh-api total
+  $12.30"), kept in a ledger per key (sdk/cost/<account>.tsv) from this version on.
+- When the API key's credit is used up, the API terminal says so in red under the error and asks to change the
+  project's account; it does not move by itself.
+
 ## 0.1.91 — 2026-11-28
 
 - Move before the limit no longer asks: when a subscription has used 95% of its week or five hours (Settings →
