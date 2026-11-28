@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.93 — 2026-11-29
 
 - A conversation moved to the API terminal keeps its name in the sidebar. The name Claude Code gives a
   conversation by itself was not looked up, so the card showed the shell's command line instead
