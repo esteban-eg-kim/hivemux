@@ -1954,12 +1954,15 @@ def question_done(session, index):
 
 
 def claude_pid(pane):
-    """The pid of the Claude running in a pane (a child of its shell) / 칸에서 도는 Claude 의 pid (셸의 자식)"""
+    """The pid of the Claude running in a pane: a child of its shell, or of the API terminal there (bin/hivemux-sdk
+    runs the SDK's own claude under its python)
+    칸에서 도는 Claude 의 pid: 셸의 자식, 또는 거기 API 터미널의 자식 (bin/hivemux-sdk 는 SDK 의 claude 를 python 아래에 띄운다)"""
     shell = tmux("display", "-p", "-t", pane, "#{pane_pid}").strip()
     out = subprocess.run(["ps", "-ax", "-o", "pid=,ppid=,comm="], capture_output=True, text=True, errors="replace").stdout
-    for line in out.splitlines():
-        p = line.split(None, 2)
-        if len(p) == 3 and p[1] == shell and os.path.basename(p[2].strip()) == "claude":
+    procs = [p for p in (line.split(None, 2) for line in out.splitlines()) if len(p) == 3]
+    under = {shell} | {p[0] for p in procs if p[1] == shell}
+    for p in procs:
+        if p[1] in under and os.path.basename(p[2].strip()) == "claude":
             return p[0]
     return ""
 
@@ -2041,9 +2044,17 @@ def role_by_address(session, team, to, folder=None, at=None):
         return r
     rid = None
     if at is None:
-        out = subprocess.run(["ps", "-o", "ppid=", "-p", m.group(1)], capture_output=True, text=True, errors="replace").stdout.strip()
+        # its parent, or the parent's parent: a Claude of the API terminal runs under its python (bin/hivemux-sdk),
+        # and without it a reply to one read as the bare address ("기획 → uds:/tmp/cc-socks/…")
+        # 부모, 또는 부모의 부모: API 터미널의 Claude 는 그 python 아래에서 돈다 (bin/hivemux-sdk). 없으면 그쪽으로 간
+        # 답장이 주소 그대로 나왔다 ("기획 → uds:/tmp/cc-socks/…")
         pp = {l.split()[0]: l.split()[1] for l in tmux("list-panes", "-s", "-t", f"={session}", "-F", "#{pane_pid} #{@hivemux-role}").splitlines() if len(l.split()) == 2}
-        rid = pp.get(out)
+        p = m.group(1)
+        for _ in range(2):
+            p = subprocess.run(["ps", "-o", "ppid=", "-p", p], capture_output=True, text=True, errors="replace").stdout.strip()
+            if not p or p in pp:
+                break
+        rid = pp.get(p)
     if not rid and folder:
         rid = pid_role(folder, m.group(1), at if at is not None else int(time.time()))
     return next((r for r in team["role"] if r["id"] == rid), None)

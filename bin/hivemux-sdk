@@ -218,26 +218,33 @@ def handoff_in(sid, cwd, pane):
 
 
 def title_of(sid, pane):
-    """The conversation's name: its last /rename, else the title Claude Code gave it (bin/hivemux-hook)
-    대화 이름: 마지막 /rename, 없으면 Claude Code 가 붙인 제목 (bin/hivemux-hook)"""
-    path, name = transcript_of(sid) if sid else "", ""
+    """The conversation's name: its last /rename, else the title Claude Code gave it (bin/hivemux-hook; in the
+    transcript as "ai-title": a pane that had no hook title kept the shell's command line as its name)
+    대화 이름: 마지막 /rename, 없으면 Claude Code 가 붙인 제목 (bin/hivemux-hook. 기록에는 "ai-title": 훅 제목이 없던
+    칸은 셸의 명령 줄이 이름으로 남았다)"""
+    path, name, auto = transcript_of(sid) if sid else "", "", ""
     if path:
         with open(path, errors="ignore") as f:
             for ln in f:
-                if '"custom-title"' in ln:
+                if '"custom-title"' in ln or '"ai-title"' in ln:
                     try:
-                        name = json.loads(ln).get("customTitle") or name
+                        d = json.loads(ln)
                     except ValueError:
-                        pass
-    return name or (tmux("show", "-pqv", "-t", pane, "@claude_title").strip() if pane else "")
+                        continue
+                    if d.get("type") == "custom-title":
+                        name = d.get("customTitle") or name
+                    elif d.get("type") == "ai-title":
+                        auto = d.get("aiTitle") or auto
+    return name or (tmux("show", "-pqv", "-t", pane, "@claude_title").strip() if pane else "") or auto
 
 
 def set_title(name):
     """The pane's title, as Claude Code keeps it: the sidebar names the card by it, and the shell left the command
-    line there / Claude Code 처럼 칸 제목을 둔다: 사이드바가 그것으로 카드 이름을 정하고, 셸은 명령 줄을 남겨 두었다"""
-    if name:
-        sys.stdout.write(f"\x1b]2;{name}\x07")
-        sys.stdout.flush()
+    line there. With no name yet, "Claude Code" as it does, which the sidebar passes over for the window's name
+    Claude Code 처럼 칸 제목을 둔다: 사이드바가 그것으로 카드 이름을 정하고, 셸은 명령 줄을 남겨 두었다. 아직 이름이
+    없으면 Claude Code 처럼 "Claude Code": 사이드바는 그것을 건너뛰고 창 이름을 쓴다"""
+    sys.stdout.write(f"\x1b]2;{name or 'Claude Code'}\x07")
+    sys.stdout.flush()
 
 
 def note_back(sid, ask, answer, cost):
@@ -1517,6 +1524,20 @@ async def run(argv):
         # a long paste stands as [Pasted text #n +N lines] and goes in whole when sent, as in Claude Code
         # 긴 붙여 넣기는 Claude Code 처럼 [Pasted text #n +N lines] 로 두고 보낼 때 통째로 넣는다
         data = event.data.replace("\r\n", "\n").replace("\r", "\n")
+        # image files and nothing else (one dragged in, or Ctrl+V on a screen from another Mac: bin/hivemux-ports
+        # pastes the path of the copy it made) stand as [Image #n], as in Claude Code
+        # 이미지 파일만 (끌어다 놓았거나, 다른 Mac 에서 붙은 화면의 Ctrl+V: bin/hivemux-ports 가 가져온 사본의 경로를
+        # 붙인다) 이면 Claude Code 처럼 [Image #n]
+        toks = re.findall(r"'[^']+'|\"[^\"]+\"|(?:\\ |\S)+", data)
+        imgs = image_paths(data)
+        if toks and len(imgs) == len(toks):
+            marks = []
+            for path in imgs:
+                st["img"] += 1
+                st["pasted"][st["img"]] = path
+                marks.append(f"[Image #{st['img']}]")
+            event.current_buffer.insert_text(" ".join(marks))
+            return
         n = len(data.rstrip("\n").split("\n"))
         if n <= 8 and len(data) <= 1000:
             event.current_buffer.insert_text(data)

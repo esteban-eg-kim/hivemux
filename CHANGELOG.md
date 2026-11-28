@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- A conversation moved to the API terminal keeps its name in the sidebar. The name Claude Code gives a
+  conversation by itself was not looked up, so the card showed the shell's command line instead
+  ("cd /Users/…/project && --resume"). A conversation with no name yet shows the window's name, as under
+  Claude Code.
+- A reply to a team role running in the API terminal names that role in the sidebar and the bee office
+  ("기획 → ds"), not the address it went to ("기획 → uds:/tmp/cc-socks/…"). Its Claude runs under the API
+  terminal, not right under the pane's shell, where hivemux looked for it.
+- An image pasted into the API terminal as its file's path (Ctrl+V on a screen from another Mac, or a file dragged
+  in) stands as [Image #n], as in Claude Code, not as the path "/tmp/hivemux-paste-…/….png".
+
 ## 0.1.92 — 2026-11-28
 
 - The API terminal no longer types a terminal's reply into its line ("[?2026;2$y" and the like, sometimes after
