@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.92 — 2026-11-28
 
 - The API terminal no longer types a terminal's reply into its line ("[?2026;2$y" and the like, sometimes after
   Claude Code ran on the pane). Read as keys it was also an Esc, which stopped the work under way, and a line not
