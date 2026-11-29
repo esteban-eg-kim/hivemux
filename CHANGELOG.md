@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.95 — 2026-11-29
 
 - `hivemux update` and the new-version notice look at both hivemux.dev and GitHub's latest release and take the
   higher: the site had stayed at 0.1.89, so anyone on 0.1.89 or later heard of no newer version (and `hivemux
