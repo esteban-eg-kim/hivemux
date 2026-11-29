@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.94 — 2026-11-29
 
 - Usage stats (README "Usage stats"): one anonymous event a day (version, OS, how it was installed, language; no
   ID, a new random one each time), on by default and sent only after the notice has been shown (`hivemux setup`,
