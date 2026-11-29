@@ -2144,7 +2144,11 @@ def main(argv):
         vals, _, _ = parse(argv[1:])
         go_back(vals.get("--resume") or vals.get("-r") or "", argv[1:])
     py = install()
-    if os.path.realpath(sys.executable) != os.path.realpath(py) and os.environ.get("HIVEMUX_SDK_IN_VENV") != "1":
+    # in the venv is told by sys.prefix: its python is a link to the Python it was made from, so the same file run
+    # outside it (uv's python3.12 on PATH) looked like it and went on without the SDK
+    # venv 안인지는 sys.prefix 로 안다: venv 의 python 은 만든 파이썬으로 가는 링크라, 밖에서 그 파일을 실행해도
+    # (PATH 의 uv python3.12) 같아 보여 SDK 없이 이어 갔다
+    if os.path.realpath(sys.prefix) != os.path.realpath(VENV) and os.environ.get("HIVEMUX_SDK_IN_VENV") != "1":
         os.environ["HIVEMUX_SDK_IN_VENV"] = "1"
         os.execv(py, [py, os.path.realpath(__file__), *argv])
     import anyio

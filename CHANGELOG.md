@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- `hivemux update` and the new-version notice look at both hivemux.dev and GitHub's latest release and take the
+  higher: the site had stayed at 0.1.89, so anyone on 0.1.89 or later heard of no newer version (and `hivemux
+  update` said it was up to date).
+- Going between Claude Code and the API terminal no longer leaves the pane at a shell when a Python fails to start:
+  the API terminal is started on a Python seen to start (its own venv first, then any python3.x / python3 on PATH,
+  wherever installed; each tried twice), not on whatever `/usr/bin/env python3` found (macOS's `/usr/bin/python3`
+  once failed with `posix_spawn … Undefined error: 0`). With none, going back goes on to Claude Code without what
+  was done meanwhile, and an API key account says so on screen. The API terminal also moves into its venv when
+  started on the Python the venv was made from (uv's `python3.12` on PATH), which before went on without the SDK.
+
 ## 0.1.94 — 2026-11-29
 
 - Usage stats (README "Usage stats"): one anonymous event a day (version, OS, how it was installed, language; no

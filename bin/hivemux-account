@@ -714,7 +714,7 @@ def add_key(name, key):
     write_atomic(cj, json.dumps(cur, indent=2, ensure_ascii=False))
     env()
     # its Python, ready before the first limit / 첫 한도 전에 파이썬을 준비해 둔다 (bin/hivemux-sdk)
-    subprocess.Popen([os.path.join(HERE, "hivemux-sdk"), "install"], stdin=subprocess.DEVNULL,
+    subprocess.Popen([sys.executable, os.path.join(HERE, "hivemux-sdk"), "install"], stdin=subprocess.DEVNULL,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 
