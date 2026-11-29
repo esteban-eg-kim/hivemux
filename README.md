@@ -486,6 +486,15 @@ check everything. Use `--yes` to accept defaults, `--no-keys`, `--no-ghostty`,
 When it is done it opens Ghostty, and on a first install the first window asks for a
 project folder, so you can start without typing a command.
 
+**Dotfiles in a repo.** If `~/.tmux.conf`, `~/.zshrc`, the terminal's config or
+`~/.claude/settings.json` is a symlink (stow, yadm, chezmoi, home-manager…), it
+stays one: hivemux's block goes into the file it points to. The block names this
+computer's hivemux through `~/.local/share/hivemux/current`, a link setup makes to
+where it is installed, so the same lines work on every computer that shares the
+dotfiles (git or Homebrew, Mac or Linux), and do nothing where hivemux is not
+installed: tmux starts as usual, the terminal opens your shell, the hooks stay
+quiet. Run `hivemux setup` once on each computer to make the link.
+
 ### Linux
 
 Use the same command (the Homebrew formula is macOS only):

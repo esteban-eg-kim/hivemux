@@ -959,7 +959,8 @@ def _raw(folder):
 
 
 def _write(folder, raw):
-    path = os.path.join(team_dir(folder), "team.toml")
+    # through a link to the file it points to, so the link stays / 링크면 그것이 가리키는 파일에. 링크는 남는다
+    path = os.path.realpath(os.path.join(team_dir(folder), "team.toml"))
     with open(path + ".tmp", "w", encoding="utf-8") as f:
         f.write(toml_dumps(raw))
     os.replace(path + ".tmp", path)

@@ -6,7 +6,9 @@
 # Everything below finds the hivemux scripts through @hivemux-bin, so the
 # install location does not matter (git clone, Homebrew, anywhere).
 
-run-shell 'tmux set -g @hivemux-bin "#{d:current_file}/../bin"'
+# the real folder, not the link the dotfiles may source this through (~/.local/share/hivemux/current, bin/hivemux)
+# 진짜 폴더로. dotfile 이 이것을 링크 (~/.local/share/hivemux/current, bin/hivemux) 로 불러도
+run-shell 'tmux set -g @hivemux-bin "$(cd "#{d:current_file}/../bin" && pwd -P)"'
 run-shell 'tmux set -g @hivemux-data "${XDG_DATA_HOME:-$HOME/.local/share}/hivemux"'
 
 # ── Terminal / Claude Code compatibility ─────────────────────────────────

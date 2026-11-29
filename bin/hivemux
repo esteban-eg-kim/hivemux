@@ -15,6 +15,21 @@ HM_ROOT="$(cd "$HM_BIN/.." && pwd)"
 case "$HM_ROOT" in */Cellar/hivemux/*/libexec) HM_ROOT="${HM_ROOT%%/Cellar/*}/opt/hivemux/libexec"; HM_BIN="$HM_ROOT/bin" ;; esac
 SHARE="$HM_ROOT/share"
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}/hivemux"
+# This computer's hivemux as your files name it: a link in its data folder to where it is installed, made by setup.
+# The lines put in your dotfiles name the link with $HOME (tmux, the shell) or ~ (Claude Code), not this install's
+# path, so the same lines work on every computer that shares the dotfiles, wherever hivemux is installed there
+# (git, Homebrew on Apple silicon or Intel, Linux), and do nothing where it is not
+# 이 컴퓨터의 hivemux 를 내 파일들이 부르는 이름: 데이터 폴더 안의 링크로, 설치된 곳을 가리킨다 (setup 이 만든다).
+# dotfile 에 넣는 줄은 이 설치의 경로가 아니라 이 링크를 $HOME (tmux, 셸) 이나 ~ (Claude Code) 로 부른다. 그래서
+# dotfile 을 함께 쓰는 컴퓨터마다 같은 줄로 거기 깔린 hivemux 를 찾고 (git, Apple 실리콘·Intel 의 Homebrew, Linux),
+# hivemux 가 없는 컴퓨터에서는 아무 일도 하지 않는다
+CUR="$DATA/current"
+case "$CUR" in "$HOME"/*) CUR_SH="\$HOME/${CUR#"$HOME"/}"; CUR_TILDE="~/${CUR#"$HOME"/}" ;; *) CUR_SH="$CUR"; CUR_TILDE="$CUR" ;; esac
+# a terminal's command: hivemux-attach when it is there, else your login shell (no $variable of its own: kitty
+# expands some itself) / 터미널의 명령: hivemux-attach 가 있으면 그것, 없으면 로그인 셸 (따로 변수를 두지 않는다:
+# kitty 가 몇몇은 스스로 펼친다)
+ATTACH_SH="[ -x \"$CUR_SH/bin/hivemux-attach\" ] && exec \"$CUR_SH/bin/hivemux-attach\"; exec \"\${SHELL:-/bin/sh}\" -l"
+link_current() { mkdir -p "$DATA" && ln -sfn "$HM_ROOT" "$CUR"; }
 TMUX_CONF="${HIVEMUX_TMUX_CONF:-$HOME/.tmux.conf}"
 GHOSTTY_CONF="${HIVEMUX_GHOSTTY_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/ghostty/config}"
 CLAUDE_SETTINGS="${HIVEMUX_CLAUDE_SETTINGS:-$HOME/.claude/settings.json}"
@@ -69,20 +84,44 @@ ask() { # ask "question" default(y|n) -> 0 yes
   a="${a:-$def}"; [[ "$a" =~ ^[Yy] ]]
 }
 
-backup() { [ -e "$1" ] || return 0; mkdir -p "$DATA/backups"; cp -P "$1" "$DATA/backups/$(basename "$1").$(date +%Y%m%d-%H%M%S)"; }
+# the content, not a link: a backup of a link to a file is no backup of the file
+# 링크가 아니라 내용을: 파일로 가는 링크를 백업해서는 그 파일의 백업이 아니다
+backup() { [ -e "$1" ] || return 0; mkdir -p "$DATA/backups"; cp -L "$1" "$DATA/backups/$(basename "$1").$(date +%Y%m%d-%H%M%S)" 2>/dev/null || true; }
+
+# A file of yours is changed in place: the new content (a temp file) is written into it, not moved over it. So a
+# link stays a link and the file it points to is the one changed (dotfiles kept in a repo by a dotfile manager:
+# stow, yadm, chezmoi's symlink mode, home-manager…), and its mode and hard links stay. Before, it was replaced
+# with a copy, which cut it off from the repo (GitHub issue #3). A file that cannot be written (a read-only link,
+# as home-manager's into the Nix store) is left as it is and said
+# 내 파일은 그 자리에서 고친다: 새 내용 (임시 파일) 을 그 파일 안에 쓰고, 위로 옮겨 놓지 않는다. 그래서 링크는
+# 링크로 남고 그것이 가리키는 파일이 고쳐지며 (dotfile 관리자가 저장소에 두는 dotfile: stow, yadm, chezmoi 의
+# symlink 모드, home-manager…), 권한과 하드 링크도 그대로다. 전에는 복사본으로 바꿔 놓아 저장소와 끊었다
+# (GitHub 이슈 #3). 쓸 수 없는 파일 (home-manager 의 Nix store 로 가는 읽기 전용 링크처럼) 은 그대로 두고 알린다
+write_into() { # write_into file tmp
+  if { cat "$2" > "$1"; } 2>/dev/null; then rm -f "$2"; return 0; fi
+  rm -f "$2"
+  if [ -L "$1" ]; then bad "could not write $1 (a link to $(readlink "$1")): left as it is"
+  else bad "could not write $1: left as it is"; fi
+  return 1
+}
 
 remove_block() { # remove_block file
   [ -f "$1" ] || return 0
-  awk -v b="$BEGIN" -v e="$END" '$0==b{skip=1;next} $0==e{skip=0;next} !skip' "$1" > "$1.hivemux.tmp" && mv "$1.hivemux.tmp" "$1"
+  grep -qxF -e "$BEGIN" "$1" || return 0     # nothing of ours: not even touched / 우리 것이 없다: 건드리지도 않는다
+  local tmp; tmp="$(mktemp)" || return 1
+  awk -v b="$BEGIN" -v e="$END" '$0==b{skip=1;next} $0==e{skip=0;next} !skip' "$1" > "$tmp" && write_into "$1" "$tmp"
 }
 
 put_block() { # put_block file "content"
-  local f="$1" content="$2"
+  local f="$1" content="$2" tmp
   mkdir -p "$(dirname "$f")"
-  if [ -L "$f" ]; then backup "$f"; cp "$(realpath "$f")" "$f.hivemux.tmp" 2>/dev/null || : > "$f.hivemux.tmp"; rm -f "$f"; mv "$f.hivemux.tmp" "$f"; fi
-  [ -f "$f" ] || : > "$f"
-  backup "$f"; remove_block "$f"
-  { [ -s "$f" ] && [ -n "$(tail -c1 "$f")" ] && echo; printf '%s\n%s\n%s\n' "$BEGIN" "$content" "$END"; } >> "$f"
+  backup "$f"
+  tmp="$(mktemp)" || return 1
+  { awk -v b="$BEGIN" -v e="$END" '$0==b{skip=1;next} $0==e{skip=0;next} !skip' "$f" 2>/dev/null; } > "$tmp"
+  { [ -s "$tmp" ] && [ -n "$(tail -c1 "$tmp")" ] && echo; printf '%s\n%s\n%s\n' "$BEGIN" "$content" "$END"; } >> "$tmp"
+  write_into "$f" "$tmp" && return 0
+  echo "    add this to it yourself:"; printf '%s\n%s\n%s\n' "$BEGIN" "$content" "$END" | sed 's/^/      /'
+  return 1
 }
 
 need() { command -v "$1" >/dev/null 2>&1; }
@@ -165,21 +204,23 @@ wezterm_conf() { # the config WezTerm reads; a new one when there is none / WezT
 remove_tagged() { # remove_tagged file comment tag
   [ -f "$1" ] || return 1
   grep -qxF -e "$2 >>> hivemux $3>>>" "$1" || return 1
-  awk -v b="$2 >>> hivemux $3>>>" -v e="$2 <<< hivemux $3<<<" '$0==b{skip=1;next} $0==e{skip=0;next} !skip' "$1" > "$1.hivemux.tmp" && mv "$1.hivemux.tmp" "$1"
+  local tmp; tmp="$(mktemp)" || return 1
+  awk -v b="$2 >>> hivemux $3>>>" -v e="$2 <<< hivemux $3<<<" '$0==b{skip=1;next} $0==e{skip=0;next} !skip' "$1" > "$tmp" && write_into "$1" "$tmp"
 }
 
 term_on() {
   local a="$HM_BIN/hivemux-attach" f
+  link_current
   case "$1" in
     ghostty)
-      put_block "$GHOSTTY_CONF" "command = $a
+      put_block "$GHOSTTY_CONF" "command = /bin/sh -c '$ATTACH_SH'
 macos-option-as-alt = true
 window-save-state = always
-confirm-close-surface = false"
+confirm-close-surface = false" || return 1
       ok "Ghostty windows open hivemux ($GHOSTTY_CONF)" ;;
     kitty)
-      put_block "$KITTY_CONF" "shell $a
-macos_option_as_alt yes"
+      put_block "$KITTY_CONF" "shell /bin/sh -c '$ATTACH_SH'
+macos_option_as_alt yes" || return 1
       ok "kitty windows open hivemux ($KITTY_CONF)" ;;
     alacritty)
       f="$ALACRITTY_CONF"
@@ -190,18 +231,19 @@ macos_option_as_alt yes"
         bad "$f already sets the shell: set program = \"$a\" under [terminal.shell] yourself"; return 1
       fi
       local body="[terminal.shell]
-program = \"$a\""
+program = \"/bin/sh\"
+args = [\"-c\", \"${ATTACH_SH//\"/\\\"}\"]"
       if grep -qE '^\[window\]' <<<"$rest"; then
         warn "$f has [window]: add option_as_alt = \"Both\" there for the Option keys"
       else body="$body
 
 [window]
 option_as_alt = \"Both\""; fi
-      put_block "$f" "$body"
+      put_block "$f" "$body" || return 1
       ok "Alacritty windows open hivemux ($f)" ;;
     wezterm)
       f="$(wezterm_conf)"
-      local body="config.default_prog = { '$a' }
+      local body="config.default_prog = { '/bin/sh', '-c', [==[$ATTACH_SH]==] }
 config.send_composed_key_when_left_alt_is_pressed = false
 config.send_composed_key_when_right_alt_is_pressed = false"
       remove_tagged "$f" "--" "" || true
@@ -212,9 +254,10 @@ config.send_composed_key_when_right_alt_is_pressed = false"
         # put it before the last "return <table>", using that table's name / 마지막 "return <표>" 앞에, 그 표 이름으로
         local v; v="$(grep -E '^return +[A-Za-z_][A-Za-z0-9_]* *$' "$f" | tail -1 | awk '{print $2}')"
         [ -n "$v" ] || { bad "$f does not end in \"return config\": add config.default_prog = { '$a' } yourself"; return 1; }
-        backup "$f"
+        backup "$f"; local tmp; tmp="$(mktemp)" || return 1
         HM_BODY="${body//config./$v.}" awk -v n="$(grep -nE '^return +[A-Za-z_][A-Za-z0-9_]* *$' "$f" | tail -1 | cut -d: -f1)" \
-          'NR==n{print "-- >>> hivemux >>>"; print ENVIRON["HM_BODY"]; print "-- <<< hivemux <<<"} {print}' "$f" > "$f.hivemux.tmp" && mv "$f.hivemux.tmp" "$f"
+          'NR==n{print "-- >>> hivemux >>>"; print ENVIRON["HM_BODY"]; print "-- <<< hivemux <<<"} {print}' "$f" > "$tmp" &&
+          write_into "$f" "$tmp" || return 1
       fi
       ok "WezTerm windows open hivemux ($f)" ;;
     iterm)
@@ -235,8 +278,8 @@ config.send_composed_key_when_right_alt_is_pressed = false"
       { [ -s "$zrc" ] && [ -n "$(tail -c1 "$zrc")" ] && echo
         printf '%s\n' "# >>> hivemux terminal >>>" \
           "# Terminal windows open hivemux (hivemux terminal terminal --off to stop)" \
-          "if [[ -o interactive && -z \"\$TMUX\" && -z \"\$HIVEMUX_TRIED\" && \"\$TERM_PROGRAM\" = Apple_Terminal ]]; then" \
-          "  export HIVEMUX_TRIED=1; exec \"$a\"" \
+          "if [[ -o interactive && -z \"\$TMUX\" && -z \"\$HIVEMUX_TRIED\" && \"\$TERM_PROGRAM\" = Apple_Terminal && -x \"$CUR_SH/bin/hivemux-attach\" ]]; then" \
+          "  export HIVEMUX_TRIED=1; exec \"$CUR_SH/bin/hivemux-attach\"" \
           "fi" "# <<< hivemux terminal <<<"; } >> "$zrc"
       ok "Terminal windows open hivemux (~/.zshrc)"
       warn "for the Option keys: Terminal → Settings → Profiles → Keyboard → Use Option as Meta key" ;;
@@ -296,6 +339,7 @@ setup() {
     --yes|-y) YES=1 ;; --lang=*) HLANG="${a#--lang=}" ;; --no-keys) KEYS=no ;; --no-ghostty) GHOSTTY=no ;; --no-remote) REMOTE=no ;;
     *) echo "unknown option: $a" >&2; exit 2 ;; esac; done
   mkdir -p "$DATA"
+  link_current || { bad "could not make $CUR"; exit 1; }
 
   step "1/5 Dependencies"
   local missing=0
@@ -323,12 +367,13 @@ setup() {
 
   step "3/5 tmux ($TMUX_CONF)"
   [ -n "$HLANG" ] || { case "${LC_ALL:-${LANG:-}}" in ko*) HLANG=ko ;; *) HLANG=en ;; esac; }
+  # -q: nothing on a computer that shares this file and has no hivemux / -q: 이 파일을 함께 쓰는데 hivemux 가 없는 컴퓨터에서는 아무것도
   local block="set -g @hivemux-lang $HLANG
-source-file \"$SHARE/hivemux.tmux\""
+source-file -q \"$CUR_SH/share/hivemux.tmux\""
   if [ "$KEYS" = ask ] && ask "Use recommended keys? (prefix Ctrl+A, since Claude Code uses Ctrl+B; | and - splits)" y; then KEYS=yes; fi
   [ "$KEYS" = yes ] && block="$block
-source-file \"$SHARE/keys.tmux\""
-  put_block "$TMUX_CONF" "$block"; ok "added hivemux block (language: $HLANG)"
+source-file -q \"$CUR_SH/share/keys.tmux\""
+  put_block "$TMUX_CONF" "$block" && ok "added hivemux block (language: $HLANG)"
 
   step "4/5 Claude Code hooks ($CLAUDE_SETTINGS)"
   mkdir -p "$(dirname "$CLAUDE_SETTINGS")"; [ -f "$CLAUDE_SETTINGS" ] || echo '{}' > "$CLAUDE_SETTINGS"
@@ -338,7 +383,11 @@ source-file \"$SHARE/keys.tmux\""
   local tmp; tmp="$(mktemp)"
   # hivemux's mod (share/claude-mod): Claude Code loads it from the folders this names, from 2.1.287 on
   # hivemux mod (share/claude-mod): Claude Code 2.1.287 부터 여기 적힌 폴더에서 불러온다
-  jq --arg h "$HM_BIN/hivemux-hook" --argjson evs "$HOOK_EVENTS" --argjson remote "$remote" --arg mod "$SHARE/claude-mod" '
+  # through the link too, the hook only where it is (no error on a computer without hivemux), the mod with ~
+  # (Claude Code expands it, not $HOME) / 이것도 링크로: 훅은 있을 때만 (hivemux 가 없는 컴퓨터에서 오류 없이), mod 는
+  # ~ 로 (Claude Code 는 $HOME 이 아니라 ~ 를 펼친다)
+  local hook="$CUR_SH/bin/hivemux-hook"
+  jq --arg h "[ -x \"$hook\" ] || exit 0; exec \"$hook\"" --argjson evs "$HOOK_EVENTS" --argjson remote "$remote" --arg mod "$CUR_TILDE/share/claude-mod" '
     def mine: (.command // "") | (contains("hivemux-hook") or contains("claude-tmux-hook"));
     .env = (.env // {})
     | .env.CLAUDE_CODE_PLUGIN_DIRS = ((((.env.CLAUDE_CODE_PLUGIN_DIRS // "") | split(":") | map(select(. != "" and (endswith("/claude-mod") | not)))) + [$mod]) | join(":"))
@@ -347,7 +396,7 @@ source-file \"$SHARE/keys.tmux\""
         .hooks[$ev] = (((.hooks[$ev] // []) | map(.hooks = ((.hooks // []) | map(select(mine | not)))) | map(select((.hooks|length) > 0)))
                        + [{hooks: [{type: "command", command: ($h + " " + $ev), timeout: 5}]}]))
     | if $remote then .remoteControlAtStartup = true else . end
-  ' "$CLAUDE_SETTINGS" > "$tmp" && jq empty "$tmp" && mv "$tmp" "$CLAUDE_SETTINGS" || { bad "could not update settings"; exit 1; }
+  ' "$CLAUDE_SETTINGS" > "$tmp" && jq empty "$tmp" && write_into "$CLAUDE_SETTINGS" "$tmp" || { rm -f "$tmp"; bad "could not update settings"; exit 1; }
   ok "hooks for ${HOOK_EVENTS//\"/}"
   ok "hivemux mod for Claude Code ($SHARE/claude-mod: context, usage limits, diets inside Claude Code; needs Claude Code 2.1.287+)"
   [ "$remote" = true ] && ok "Remote Control for all sessions" && { grep -qx remote "$DATA/setup-flags" 2>/dev/null || echo "remote" >> "$DATA/setup-flags"; }
@@ -399,7 +448,7 @@ source-file \"$SHARE/keys.tmux\""
     for rc in .zshrc .bashrc; do
       case "$rc" in .zshrc) [ "$OS" = mac ] || [ -e "$HOME/.zshrc" ] || [ "${SHELL##*/}" = zsh ] || continue ;;
                     .bashrc) [ -e "$HOME/.bashrc" ] || [ "${SHELL##*/}" = bash ] || continue ;; esac
-      put_block "$HOME/$rc" "export PATH=\"$HM_BIN:\$PATH\""; ok "added $HM_BIN to PATH in ~/$rc"
+      put_block "$HOME/$rc" "export PATH=\"$CUR_SH/bin:\$PATH\"" && ok "added $HM_BIN to PATH in ~/$rc (as $CUR_SH/bin)"
     done ;; esac
 
   local o; if o="$(other_first)"; then
@@ -451,6 +500,7 @@ uninstall() {
   local tm; for tm in kitty alacritty wezterm iterm terminal; do term_off "$tm" >/dev/null 2>&1; done
   ok "other terminals' settings removed"
   remove_block "$HOME/.zshrc" && remove_block "$HOME/.bashrc" && ok "PATH block removed"
+  [ -L "$CUR" ] && rm -f "$CUR" && ok "$CUR removed"
   if [ -f "$CLAUDE_SETTINGS" ]; then
     backup "$CLAUDE_SETTINGS"; local tmp; tmp="$(mktemp)"
     local rm_remote=false; grep -qx remote "$DATA/setup-flags" 2>/dev/null && rm_remote=true
@@ -458,11 +508,12 @@ uninstall() {
       def mine: (.command // "") | (contains("hivemux-hook") or contains("claude-tmux-hook"));
       if .hooks then .hooks |= (with_entries(.value |= (map(.hooks = ((.hooks // []) | map(select(mine | not)))) | map(select((.hooks|length) > 0))))
                               | with_entries(select(.value|length > 0))) else . end
+      | if .hooks == {} then del(.hooks) else . end
       | if $rr then del(.remoteControlAtStartup) else . end
       | if .env.CLAUDE_CODE_PLUGIN_DIRS then .env.CLAUDE_CODE_PLUGIN_DIRS |= (split(":") | map(select(. != "" and (endswith("/claude-mod") | not))) | join(":")) else . end
       | if .env.CLAUDE_CODE_PLUGIN_DIRS == "" then del(.env.CLAUDE_CODE_PLUGIN_DIRS) else . end
       | if .env == {} then del(.env) else . end
-    ' "$CLAUDE_SETTINGS" > "$tmp" && mv "$tmp" "$CLAUDE_SETTINGS" && ok "Claude Code hooks and the hivemux mod removed"
+    ' "$CLAUDE_SETTINGS" > "$tmp" && write_into "$CLAUDE_SETTINGS" "$tmp" && ok "Claude Code hooks and the hivemux mod removed"
   fi
   if tmux has-session 2>/dev/null; then
     tmux list-panes -a -F '#{pane_id} #{pane_title}' | awk '$2=="hivemux-sidebar"{print $1}' | while read -r p; do tmux kill-pane -t "$p"; done
@@ -482,8 +533,12 @@ doctor() {
   if [ -n "$(tmux show -gqv @hivemux-nosave 2>/dev/null)" ]; then
     warn "autosave paused: this tmux server started without restoring (restore: prefix Ctrl-r, or tmux kill-server and reopen Ghostty)"
   fi
+  # the link the dotfiles name this computer's hivemux by / dotfile 이 이 컴퓨터의 hivemux 를 부르는 링크
+  if [ "$(cd "$CUR" 2>/dev/null && pwd -P)" = "$(cd "$HM_ROOT" && pwd -P)" ]; then ok "this hivemux: $CUR"
+  elif [ -e "$CUR" ]; then warn "$CUR is another hivemux: $(readlink "$CUR") (hivemux setup makes it this one)"
+  else bad "$CUR missing (hivemux setup)"; fi
   grep -qF "$BEGIN" "$TMUX_CONF" 2>/dev/null && ok "tmux: $TMUX_CONF" || bad "tmux: block missing in $TMUX_CONF"
-  if grep -qF "command = $HM_BIN/hivemux-attach" "$GHOSTTY_CONF" 2>/dev/null; then ok "Ghostty: $GHOSTTY_CONF"
+  if grep -qF "$CUR_SH/bin/hivemux-attach" "$GHOSTTY_CONF" 2>/dev/null || grep -qF "command = $HM_BIN/hivemux-attach" "$GHOSTTY_CONF" 2>/dev/null; then ok "Ghostty: $GHOSTTY_CONF"
   elif grep -qF "hivemux-attach" "$GHOSTTY_CONF" 2>/dev/null; then
     warn "Ghostty opens another hivemux: $(grep -m1 'hivemux-attach' "$GHOSTTY_CONF") (hivemux terminal ghostty)"
   elif have_ghostty; then warn "Ghostty: not attached to tmux (hivemux terminal ghostty)"; fi

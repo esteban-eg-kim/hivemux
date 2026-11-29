@@ -111,6 +111,9 @@ def read_json(path):
 
 
 def write_atomic(path, text):
+    # through a link to the file it points to: the link stays (a dotfile manager's, GitHub issue #3)
+    # 링크면 그것이 가리키는 파일에: 링크는 남는다 (dotfile 관리자의 것, GitHub 이슈 #3)
+    path = os.path.realpath(path)
     tmp = f"{path}.{os.getpid()}.tmp"
     with open(tmp, "w") as f:
         f.write(text)

@@ -179,6 +179,8 @@ hivemux setup
 
 tmux-resurrect와 tmux-continuum도 받아 옵니다. 이미 `~/.tmux/plugins`에 있으면 그것을 씁니다. Claude Code 훅 열한 개도 등록합니다. `hivemux doctor`로 전체를 점검할 수 있습니다. `--yes`는 기본값으로 진행하고, `--no-keys`, `--no-ghostty`, `--no-remote`는 해당 부분을 건너뜁니다. 화면 언어는 셸 언어로 정해지고, `--lang=en` 또는 `--lang=ko`로 바꿀 수 있습니다. 설치한 뒤에는 사이드바 오른쪽 클릭 메뉴의 "설정"에서 바꿉니다. 끝나면 Ghostty를 열고, 처음 설치했다면 첫 창이 프로젝트 폴더를 묻습니다. 명령을 몰라도 바로 시작할 수 있습니다.
 
+**dotfile을 저장소로 관리할 때.** `~/.tmux.conf`, `~/.zshrc`, 터미널 설정, `~/.claude/settings.json`이 심볼릭 링크라면(stow, yadm, chezmoi, home-manager…) 링크는 그대로 둡니다. hivemux 블록은 링크가 가리키는 파일에 들어갑니다. 블록은 이 컴퓨터의 hivemux를 `~/.local/share/hivemux/current`(setup이 설치 위치로 만드는 링크)로 부릅니다. 그래서 dotfile을 함께 쓰는 컴퓨터마다 같은 줄이 맞게 돌고(git이든 Homebrew든, Mac이든 Linux든), hivemux가 없는 컴퓨터에서는 아무 일도 하지 않습니다. tmux는 평소대로 시작하고, 터미널은 내 셸을 열고, 훅은 조용히 넘어갑니다. 링크를 만들려면 컴퓨터마다 `hivemux setup`을 한 번 실행하세요.
+
 ### Linux
 
 같은 명령으로 설치합니다(Homebrew 포뮬러는 macOS 전용입니다).

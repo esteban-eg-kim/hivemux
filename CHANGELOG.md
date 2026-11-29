@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+- Dotfiles kept as symlinks by a dotfile manager (stow, yadm, chezmoi's symlink mode, home-manager…) stay symlinks
+  ([#3](https://github.com/esteban-eg-kim/hivemux/issues/3)): `hivemux setup`, `hivemux terminal` and
+  `hivemux uninstall` now change the file the link points to, in place, instead of replacing the link with a
+  copy (`~/.tmux.conf`, `~/.zshrc`, `~/.bashrc`, the Ghostty, kitty, Alacritty and WezTerm configs, and
+  `~/.claude/settings.json`). The file's mode and hard links stay too, a file with nothing of hivemux in it is not
+  touched on removal, and a file that cannot be written (a read-only link into the Nix store) is left as it is,
+  with the lines to add yourself. Backups in `~/.local/share/hivemux/backups` now hold the file's content, not
+  the link.
+- The lines hivemux puts in your dotfiles work on every computer that shares them: they name this computer's
+  hivemux through `~/.local/share/hivemux/current` (a link `hivemux setup` makes to where it is installed) with
+  `$HOME` or `~`, not this install's path, so a repo of dotfiles used on a Mac with Homebrew and another with a git
+  install, or on Linux, needs no change. Where hivemux is not installed they do nothing: tmux starts as usual
+  (`source-file -q`), Ghostty, kitty, Alacritty, WezTerm and Terminal.app open your login shell, and the Claude Code
+  hooks exit quietly. `hivemux update` rewrites the blocks in the new form; `hivemux doctor` checks the link,
+  `hivemux uninstall` removes it.
+- API terminal: Ctrl with a digit or a sign (Ctrl+1, Ctrl+<, Ctrl+=…) no longer types something like `[27;5;60~`;
+  it does nothing, as in Claude Code, and Ctrl+- is Ctrl+_ (undo). Alt with a digit or sign, Alt+Shift with a
+  letter, and Ctrl/Alt with Tab, Backspace or Enter are taken as those keys.
+
 ## 0.1.95 — 2026-11-29
 
 - `hivemux update` and the new-version notice look at both hivemux.dev and GitHub's latest release and take the

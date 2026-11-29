@@ -1613,17 +1613,41 @@ async def run(argv):
                         "qwertyuiopasdfghjklzxcvbnmqwertop"))
         modkey = re.compile(r"\x1b\[27;(\d+);(\d+)~|\x1b\[(\d+);(\d+)u")
 
+        # what Ctrl gives with a sign, as terminals send it without extended keys (Ctrl+- is Ctrl+_, undo)
+        # 확장 키 없이 터미널이 보내는 Ctrl + 기호 (Ctrl+- 는 Ctrl+_, 되돌리기)
+        ctrl_sign = {"@": "\x00", " ": "\x00", "\\": "\x1c", "]": "\x1d", "^": "\x1e", "_": "\x1f", "-": "\x1f", "/": "\x1f"}
+
         def plain(m):
             mod, cp = (int(m.group(1)), int(m.group(2))) if m.group(1) else (int(m.group(4)), int(m.group(3)))
-            if not 0 < cp < 0x110000:
-                return m.group(0)
-            if mod == 2 and cp >= 32 and cp != 127:
-                return chr(cp)          # Shift with a character (Shift+Space): the character / Shift + 글자: 그 글자
-            ch = jamo.get(chr(cp), chr(cp).lower())
-            if not ("a" <= ch <= "z") or mod not in (3, 5, 6, 7):
-                return m.group(0)
-            ctrl = chr(ord(ch) & 0x1f) if mod in (5, 6, 7) else ch
-            return ("\x1b" if mod in (3, 7) else "") + ctrl
+            if not 0 < cp < 0x110000 or mod < 1 or m.group(0) in ANSI_SEQUENCES:
+                return m.group(0)   # bound (Shift+Enter) / 묶여 있다 (Shift+Enter)
+            bits = mod - 1
+            if cp < 32 or cp == 127:
+                # another control key with a modifier (Ctrl+Tab, Ctrl+Backspace, Ctrl+Enter): the key itself (as
+                # prompt_toolkit takes xterm's Ctrl+Enter), with Alt after an Esc; not typed as "[27;5;9~"
+                # 수식키와 함께 누른 다른 제어 키 (Ctrl+Tab, Ctrl+Backspace, Ctrl+Enter): 그 키 (prompt_toolkit 이
+                # xterm 형식 Ctrl+Enter 를 받듯이), Alt 면 Esc 뒤에. "[27;5;9~" 로 치지 않는다
+                if bits & ~7:
+                    return ""
+                return ("\x1b" if bits & 2 else "") + chr(cp)
+            shift, alt, ctrl = bits & 1, bits & 2, bits & 4
+            ch = jamo.get(chr(cp), chr(cp))
+            if bits & ~7:
+                return ""           # Super/Hyper/Meta: nothing here, as in Claude Code / 여기서는 없다 (Claude Code 처럼)
+            if ctrl:
+                if "a" <= ch.lower() <= "z":
+                    out = chr(ord(ch.lower()) & 0x1f)
+                else:
+                    # Ctrl with a digit or another sign (Ctrl+1, Ctrl+<, Ctrl+=) means nothing: not typed as
+                    # "[27;5;49~" / Ctrl + 숫자나 다른 기호 (Ctrl+1, Ctrl+<, Ctrl+=) 는 뜻이 없다: "[27;5;49~" 로 치지 않는다
+                    out = ctrl_sign.get(ch, "")
+                    if not out:
+                        return ""
+            else:
+                # Shift and/or Alt with a character: the character (a jamo key as its letter only with Alt)
+                # Shift 나 Alt + 글자: 그 글자 (자모 키는 Alt 일 때만 그 자리 글자로)
+                out = (ch.upper() if shift else ch) if alt else chr(cp)
+            return ("\x1b" if alt else "") + out
 
         feed = Vt100Parser.feed
         Vt100Parser.feed = lambda self, data: feed(self, modkey.sub(plain, reports.sub("", data)))
