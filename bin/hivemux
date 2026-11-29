@@ -288,11 +288,11 @@ again() {
 }
 
 setup() {
-  YES=0; KEYS=ask; GHOSTTY=ask; REMOTE=ask; HLANG=""
+  YES=0; KEYS=ask; GHOSTTY=ask; REMOTE=ask; HLANG=""; AGAIN=0
   for a in "$@"; do case "$a" in
     # an update (bin/hivemux-update): the answers given last time, read back from what setup wrote, and no questions
     # 업데이트 (bin/hivemux-update): 지난번 답을 setup 이 써 둔 데서 읽어 그대로, 묻지 않는다
-    --again) YES=1; again ;;
+    --again) YES=1; AGAIN=1; again ;;
     --yes|-y) YES=1 ;; --lang=*) HLANG="${a#--lang=}" ;; --no-keys) KEYS=no ;; --no-ghostty) GHOSTTY=no ;; --no-remote) REMOTE=no ;;
     *) echo "unknown option: $a" >&2; exit 2 ;; esac; done
   mkdir -p "$DATA"
@@ -407,6 +407,15 @@ source-file \"$SHARE/keys.tmux\""
     other_where "$o" | sed 's/^/      /'
   fi
 
+  # usage stats (bin/hivemux-telemetry): the notice, and the question about the feature counts (no by default); not on
+  # an update, whose output nobody sees (the sidebar's notice line asks there)
+  # 사용 통계 (bin/hivemux-telemetry): 안내와 기능별 횟수 질문 (기본은 아니오). 업데이트에서는 하지 않는다: 그 출력은
+  # 아무도 보지 않는다 (거기서는 사이드바 안내 줄이 묻는다)
+  if [ "$AGAIN" != 1 ]; then
+    step "Usage stats"
+    if [ "$YES" = 1 ]; then "$HM_BIN/hivemux-telemetry" ask </dev/null; else "$HM_BIN/hivemux-telemetry" ask; fi
+  fi
+
   # an update: reload tmux and restart the sidebars so they run the new code
   # 업데이트: tmux 설정을 다시 읽고, 사이드바도 새 코드로 다시 띄운다
   if tmux has-session 2>/dev/null; then
@@ -517,6 +526,12 @@ doctor() {
     ok "no remote hosts (hivemux connect --add <host>)"
   fi
 }
+
+# a use of a command, by its name only, when you said yes to the feature counts (bin/hivemux-telemetry)
+# 명령을 한 번 씀. 이름만, 기능별 횟수에 동의했을 때만 (bin/hivemux-telemetry)
+case "${1:-}" in setup|uninstall|terminal|doctor|connect|open|office|update-claude|update|upgrade|team|account)
+  [ "$(cat "$DATA/usage-stats" 2>/dev/null)" = on ] && [ -z "${DO_NOT_TRACK:-}${HIVEMUX_NO_TELEMETRY:-}" ] &&
+    echo "cli.$1" >> "$DATA/usage-counts" 2>/dev/null ;; esac
 
 case "${1:-help}" in
   setup) shift; setup "$@" ;;

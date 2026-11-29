@@ -8,38 +8,15 @@ bin/hivemux-close-project).
 "Cancel" is chosen first, so Enter alone never closes anything.
 처음에는 "취소"가 골라져 있어서, Enter 만 눌러서는 닫히지 않는다.
 """
-import os, re, shutil, subprocess, sys, termios, time, tty, unicodedata
-
-TMUX = shutil.which("tmux") or "/opt/homebrew/bin/tmux"
-TEXT, T2, T3 = (230, 233, 239), (154, 163, 178), (98, 106, 120)
-ACC, BAD, BG, BTN = (90, 169, 255), (240, 98, 98), (30, 33, 40), (42, 47, 58)
-
-
-def fg(c): return "\x1b[38;2;%d;%d;%dm" % c
-def bg(c): return "\x1b[48;2;%d;%d;%dm" % c
-RST, BOLD = "\x1b[0m", "\x1b[1m"
-
-
-def tmux(*a):
-    return subprocess.run([TMUX, *a], capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout
-
-
-def width(s):
-    return sum(0 if unicodedata.combining(c) else 2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in s)
-
-
-def tr(ko, en):
-    v = os.environ.get("HIVEMUX_LANG") or tmux("show", "-gqv", "@hivemux-lang").strip()
-    return ko if (v or os.environ.get("LANG", "")).startswith("ko") else en
+import os, re, subprocess, sys, time
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from hivemux_popup import (tmux, tr, TEXT, T2, T3, ACC, BAD, BG, BTN, RST, BOLD, fg, bg, width, frame, Screen)  # what the popups share / 팝업이 함께 쓰는 것
 
 
 def main():
     sess, wins, claudes = (sys.argv[1:] + ["", "0", "0"])[:3]
-    fd = sys.stdin.fileno()
-    old = termios.tcgetattr(fd)
-    tty.setraw(fd)
-    out = sys.stdout
-    out.write("\x1b[?25l\x1b[?1000h\x1b[?1006h")
+    scr = Screen(mouse=True).start()
+    fd, out = scr.fd, scr.out
     sel = 1                                     # 0 close, 1 cancel / 0 닫기, 1 취소
     labels = [tr("  닫기  ", " Close "), tr("  취소  ", " Cancel ")]
     try:
@@ -60,7 +37,7 @@ def main():
                 buf.append(f"\x1b[{y};{x}H{bg(col if on else BTN)}{fg(BG if on else TEXT)}{BOLD if on else ''}{l}{RST}{bg(BG)}")
                 spots.append((x, x + width(l) - 1, i))
                 x += width(l) + 2
-            out.write("".join(buf) + RST)
+            out.write(frame("".join(buf), bg(BG)) + RST)
             out.flush()
             data = os.read(fd, 256).decode(errors="ignore")
             for ch in re.findall(r"\x1b\[<\d+;\d+;\d+[Mm]|\x1b\[[0-9;]*[A-Za-z~]|\x1bO[A-Za-z]|\x1b|[\s\S]", data):
@@ -99,9 +76,7 @@ def main():
                 if go == 1:
                     return
     finally:
-        out.write("\x1b[?1000l\x1b[?1006l\x1b[?25h" + RST + "\x1b[2J")
-        out.flush()
-        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+        scr.end()
 
 
 if __name__ == "__main__":

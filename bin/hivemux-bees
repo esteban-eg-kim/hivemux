@@ -25,6 +25,8 @@ or a reboot. Closing the project is leaving; the same name opening again is comi
   $XDG_DATA_HOME/hivemux/honey.log   "<epoch> <id> <session id>" per finished task / 끝난 작업마다 한 줄
 """
 import datetime, fcntl, json, os, shutil, subprocess, sys, time
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import hivemux_logs          # ledgers that move earlier years out (honey.log) / 지난해를 옮기는 장부 (honey.log)
 
 TMUX = shutil.which("tmux") or "/opt/homebrew/bin/tmux"
 DATA = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "hivemux")
@@ -155,15 +157,14 @@ def ranks(now=None):
     first = min(starts.values())
     counts = {k: {} for k in starts}
     try:
-        with open(LEDGER, errors="replace") as f:
-            for line in f:
-                p = line.split()
-                if len(p) < 2 or not p[0].isdigit() or int(p[0]) < first:
-                    continue
-                bid = " ".join(p[1:-1]) if len(p) > 2 else p[1]   # a bee's name may have spaces / 벌 이름에 빈칸이 있을 수 있다
-                for k, s in starts.items():
-                    if int(p[0]) >= s:
-                        counts[k][bid] = counts[k].get(bid, 0) + 1
+        for line in hivemux_logs.lines(LEDGER, first):
+            p = line.split()
+            if len(p) < 2 or not p[0].isdigit() or int(p[0]) < first:
+                continue
+            bid = " ".join(p[1:-1]) if len(p) > 2 else p[1]   # a bee's name may have spaces / 벌 이름에 빈칸이 있을 수 있다
+            for k, s in starts.items():
+                if int(p[0]) >= s:
+                    counts[k][bid] = counts[k].get(bid, 0) + 1
     except OSError:
         pass
     return {k: [{"id": i, "honey": n} for i, n in sorted(c.items(), key=lambda e: (-e[1], e[0]))[:10]] for k, c in counts.items()}
@@ -178,8 +179,7 @@ def main(a):
         if bid:
             sid = tmux("show", "-pqv", "-t", a[1], "@claude_session").strip() or "-"
             os.makedirs(DATA, exist_ok=True)
-            with open(LEDGER, "a") as f:
-                f.write(f"{now} {bid} {sid}\n")
+            hivemux_logs.append(LEDGER, f"{now} {bid} {sid}\n")
     elif len(a) == 2 and a[0] == "quit":
         bid = id_of(a[1])
         if bid:

@@ -17,42 +17,16 @@ Dev server ports forwarded from another Mac (bin/hivemux-ports):
                   QR 코드 (qrencode 가 있으면). 다시 p 는 닫는다
   Ctrl+Y          copy the address / 주소 복사      Esc   close / 닫기
 """
-import os, select, shutil, subprocess, sys, termios, time, tty, unicodedata
+import os, select, shutil, subprocess, sys, time
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from hivemux_popup import (TMUX, tmux, tr, TEXT, T2, T3, ACC, SEL_BG, BG, RST, BOLD, fg, bg, width, frame, keys, read_keys, Screen)  # what the popups share / 팝업이 함께 쓰는 것
 
-TMUX = shutil.which("tmux") or "/opt/homebrew/bin/tmux"
 OS = os.path.join(os.path.dirname(os.path.realpath(__file__)), "hivemux-os")   # open, copy on macOS or Linux / macOS 나 Linux 에서 열기, 복사
 DATA = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "hivemux", "ports")
 LAN = DATA + "-lan"                  # bin/hivemux-ports: ports opened for a phone / 휴대폰용으로 연 포트
 
 
-def tmux(*a):
-    return subprocess.run([TMUX, *a], capture_output=True, text=True).stdout
-
-
-def _is_ko():
-    """UI language: HIVEMUX_LANG > tmux @hivemux-lang (set by hivemux setup) > LANG / 화면 언어: HIVEMUX_LANG > tmux @hivemux-lang (hivemux setup 이 정함) > LANG"""
-    v = os.environ.get("HIVEMUX_LANG") or tmux("show", "-gqv", "@hivemux-lang").strip()
-    return (v or os.environ.get("LANG", "")).startswith("ko")
-
-
-KO = _is_ko()
-
-
-def tr(ko, en):
-    return ko if KO else en
 CLIENT = sys.argv[1] if len(sys.argv) > 1 else ""
-
-TEXT, T2, T3 = (230, 233, 239), (154, 163, 178), (98, 106, 120)
-ACC, SEL_BG, BG = (90, 169, 255), (42, 47, 58), (30, 33, 40)
-
-
-def fg(c): return "\x1b[38;2;%d;%d;%dm" % c
-def bg(c): return "\x1b[48;2;%d;%d;%dm" % c
-RST, BOLD = "\x1b[0m", "\x1b[1m"
-
-
-def width(s):
-    return sum(0 if unicodedata.combining(c) else 2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in s)
 
 
 def run(cmd, **kw):
@@ -175,17 +149,17 @@ def brew():
     return shutil.which("brew") or next((p for p in ("/opt/homebrew/bin/brew", "/usr/local/bin/brew") if os.path.exists(p)), None)
 
 
-def install_qr(fd, old):
+def install_qr(scr):
     """brew install qrencode right in the popup, its output on screen; True when it is there after
     팝업 안에서 brew install qrencode. 출력은 화면에. 끝나고 있으면 True"""
-    termios.tcsetattr(fd, termios.TCSADRAIN, old)       # a normal terminal while brew runs / brew 가 도는 동안 보통 터미널
-    sys.stdout.write(RST + "\x1b[H\x1b[2J" + tr("qrencode 를 설치합니다…", "Installing qrencode…") + "\n\n")
+    scr.pause()                                         # a normal terminal while brew runs / brew 가 도는 동안 보통 터미널
+    sys.stdout.write(tr("qrencode 를 설치합니다…", "Installing qrencode…") + "\n\n")
     sys.stdout.flush()
     # no update of Homebrew itself or of what is installed: only this one and what it needs
     # Homebrew 자체나 설치된 것은 업데이트하지 않는다: 이것과 이것에 필요한 것만
     env = dict(os.environ, HOMEBREW_NO_AUTO_UPDATE="1", HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK="1", HOMEBREW_NO_INSTALL_CLEANUP="1")
     subprocess.run([brew(), "install", "qrencode"], env=env)
-    tty.setraw(fd)
+    scr.resume()
     return bool(qr("x"))
 
 
@@ -211,11 +185,9 @@ def copy(it):
 
 def main():
     items = ports()
-    fd = sys.stdin.fileno()
-    old = termios.tcgetattr(fd)
-    tty.setraw(fd)
-    out = sys.stdout
-    sel, top, msg = 0, 0, ""
+    scr = Screen().start()
+    fd, out = scr.fd, scr.out
+    sel, top, msg, pending = 0, 0, "", []
     show, waiting = None, 0.0           # the phone view of one port, waiting for it to open / 한 포트의 휴대폰 화면, 열리길 기다림
     try:
         while True:
@@ -245,7 +217,7 @@ def main():
                 hint = (f"{fg(TEXT)}p{fg(T3)} {tr('휴대폰에서 닫기', 'stop for the phone')}   "
                         f"{fg(TEXT)}Esc{fg(T3)} {tr('목록', 'back')}")
                 buf.append(f"\x1b[{rows - 1};1H{fg((44, 48, 57))}  " + "─" * (cols - 4) + "\r\n  " + hint + RST)
-                out.write("".join(buf))
+                out.write(frame("".join(buf), bg(BG)))
                 out.flush()
                 r, _, _ = select.select([fd], [], [], 1.0 if not it["phone"] else 3.0)
                 if not r:
@@ -253,7 +225,7 @@ def main():
                     continue
                 ch = os.read(fd, 32).decode(errors="ignore")
                 if ch == "i" and it["phone"] and not qr("x") and brew():
-                    if not install_qr(fd, old):
+                    if not install_qr(scr):
                         msg = f"{fg(T2)}{tr('설치하지 못했습니다. 터미널에서 brew install qrencode 를 실행하세요', 'Could not install it: run brew install qrencode in a terminal')}"
                         show = None
                     continue
@@ -286,10 +258,16 @@ def main():
                            f"{fg(TEXT)}p{fg(T3)} {tr('휴대폰', 'phone')}   "
                            f"{fg(TEXT)}^Y{fg(T3)} {tr('주소 복사', 'copy address')}   {fg(TEXT)}Esc{fg(T3)} {tr('닫기', 'close')}")
             buf.append("  " + hint + RST)
-            out.write("".join(buf))
-            out.flush()
-            msg = ""
-            ch = os.read(fd, 32).decode(errors="ignore")
+            # drawn once the keys read are all done: a held arrow key comes several to a read
+            # 읽은 키를 다 처리한 뒤에 그린다: 누르고 있는 화살표 키는 한 번에 여러 개가 온다
+            if not pending:
+                out.write(frame("".join(buf), bg(BG)))
+                out.flush()
+                msg = ""
+                pending = read_keys(fd, 64)
+                if not pending:
+                    continue
+            ch = pending.pop(0)
             if ch in ("\x1b", "\x03", "q"):
                 return
             if ch in ("\x1b[A", "\x10", "\x1bOA", "k"):
@@ -299,6 +277,7 @@ def main():
             elif ch in ("\r", "\n") and items:
                 open_it(items[sel]); return
             elif ch == "p" and items:
+                pending = []         # keys after it were meant for this list, not for the phone view / 그 뒤 키는 이 목록의 것
                 it = items[sel]
                 if it["phone"]:          # already open for the phone: show it / 이미 열려 있다: 보여 준다
                     show = it["url"]
@@ -308,9 +287,7 @@ def main():
                 copy(items[sel])
                 msg = f"{fg(ACC)}{tr('복사했습니다', 'Copied')}  {fg(T2)}{items[sel]['url']}"
     finally:
-        out.write(RST + "\x1b[2J")
-        out.flush()
-        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+        scr.end()
 
 
 if __name__ == "__main__":

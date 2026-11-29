@@ -1,5 +1,51 @@
 # Changelog
 
+## Unreleased
+
+- Usage stats (README "Usage stats"): one anonymous event a day (version, OS, how it was installed, language; no
+  ID, a new random one each time), on by default and sent only after the notice has been shown (`hivemux setup`,
+  or the sidebar's new notice line); how often each feature is used (menu items by their key letter, commands by
+  name) only if you say yes. Off in Settings → Usage stats, `hivemux-telemetry ping off` or `DO_NOT_TRACK=1`.
+- Right-click menu → **Send feedback…** opens a GitHub issue filled in with the version and the OS, in the browser
+  of the computer you look from.
+- After a sidebar error the sidebar shows **! report an error**: a click shows the error and opens a GitHub issue
+  with it, the home folder and user name hidden.
+- The settings popup puts a row on each line when it is too short for the usual spacing.
+- Going back to Claude Code from the API terminal no longer hangs at "Going back to Claude Code…": the notes of
+  what was done through the API now stay until Claude Code answers, and seeing them `hivemux-claude` sent the
+  conversation back to the API terminal, which sent it back again, over and over (a copy of the notes a second
+  and PATH growing until "Argument list too long"). PATH gets its folders added only once, and duplicates left
+  by earlier runs are dropped.
+- An API terminal sitting idle no longer grows PATH by its folders every 5 seconds (about 2 MB a day, until
+  nothing could start).
+- `/back` in the API terminal says the subscription can't be used yet instead of going round to the API again
+  (and paying for a "read what was done" turn).
+- The copies of what was done through the API, given to Claude Code to read, are removed once Claude Code has
+  answered, and only the newest is kept meanwhile.
+- An API key file holding only blanks counts as no key everywhere (it sent a pane back and forth), and a
+  `@claude_launch` wrapper that runs `hivemux-claude` again is not run a second time.
+- Popups (accounts, files and links, ports, settings, connections, new and closing projects) no longer blink
+  while an arrow key is held, nor show the cursor running over them: a screen is written over the last one in a
+  single update instead of being cleared first. The files and the ports lists move by every key held down (keys
+  that came several to a read were dropped), and the account list keeps up with them: it asked tmux for the
+  language for every word it drew (58 ms a key, now 7 ms).
+- Logs no longer only grow: past 1 MB one is turned over, the last kept as `.1`. The ledgers totals and reports
+  are counted from (`honey.log`, a team's `handoffs.log`, `states.log`, `files.log`) lose nothing: once a new
+  year has begun the earlier years' lines move to `<name>-<year>.log`, read only for a report on those years, so
+  the day, the week and the month read the current year alone (`bin/hivemux_logs.py`).
+- A sidebar on screen starts again on new code by itself (an update, an edit), keeping its last frame: each read
+  its code when it started or woke, so windows showed old and new sidebars side by side. A half-written or broken
+  file is not taken.
+- The sidebar's right-click menu is as wide as its items, not the whole sidebar, and opens where it was clicked (a
+  card in the second column got it at the left edge), moved left only as far as it must to fit; the cards show on
+  around it. A long card name in its title is cut short.
+- The account usage bars in the sidebar sit at the middle of their line, level with the text beside them, not at
+  its bottom.
+- The new project popup no longer closes on an error when keys come quickly (an arrow key held past the end of the
+  list, or a key right after opening a folder).
+- The popups share one module (bin/hivemux_popup.py) for the language, colors, text widths, drawing, keys and the
+  terminal, where each kept its own copy.
+
 ## 0.1.93 — 2026-11-29
 
 - A conversation moved to the API terminal keeps its name in the sidebar. The name Claude Code gives a

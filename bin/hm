@@ -37,6 +37,11 @@ if [ "$1" = --ask ]; then
   fi
   exit 0
 fi
+# typed in a shell (not from the folder popup): a use, when you said yes to the feature counts (bin/hivemux-telemetry)
+# 셸에서 쳤다 (폴더 팝업이 아니라): 기능별 횟수에 동의했으면 한 번 쓴 것으로 적는다 (bin/hivemux-telemetry)
+hm_data="${XDG_DATA_HOME:-$HOME/.local/share}/hivemux"
+[ -z "$HM_CLIENT" ] && [ "$(cat "$hm_data/usage-stats" 2>/dev/null)" = on ] && [ -z "${DO_NOT_TRACK:-}${HIVEMUX_NO_TELEMETRY:-}" ] &&
+  echo "cli.hm" >> "$hm_data/usage-counts" 2>/dev/null
 dir="${1:-$PWD}"
 dir="${dir/#\~/$HOME}"
 dir="$(cd "$dir" 2>/dev/null && pwd)" || {

@@ -20,36 +20,12 @@ the bee office and the other Mac (hivemux connect) show it.
 상대 Mac (hivemux connect)이 이 이름을 보인다.
 tmux 가 시작할 때 share/hivemux.tmux 가 다시 읽는다.
 """
-import os, re, select, shutil, subprocess, sys, termios, time, tty, unicodedata
+import os, re, select, shutil, subprocess, sys, time
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from hivemux_popup import (tmux, lang, forget_lang, tr, TEXT, T2, T3, ACC, SEL_BG, BG, RULE, RST, BOLD, fg, bg, width, frame, keys, Screen)  # what the popups share / 팝업이 함께 쓰는 것
 
-TMUX = shutil.which("tmux") or "/opt/homebrew/bin/tmux"
 HERE = os.path.dirname(os.path.realpath(__file__))
 DATA = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "hivemux")
-
-TEXT, T2, T3 = (230, 233, 239), (154, 163, 178), (98, 106, 120)
-ACC, SEL_BG, BG, RULE = (90, 169, 255), (42, 47, 58), (30, 33, 40), (44, 48, 57)
-
-
-def fg(c): return "\x1b[38;2;%d;%d;%dm" % c
-def bg(c): return "\x1b[48;2;%d;%d;%dm" % c
-RST, BOLD = "\x1b[0m", "\x1b[1m"
-
-
-def tmux(*a):
-    return subprocess.run([TMUX, *a], capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout
-
-
-def width(s):
-    return sum(0 if unicodedata.combining(c) else 2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in s)
-
-
-def lang():
-    v = os.environ.get("HIVEMUX_LANG") or tmux("show", "-gqv", "@hivemux-lang").strip()
-    return "ko" if (v or os.environ.get("LANG", "")).startswith("ko") else "en"
-
-
-def tr(ko, en):
-    return ko if lang() == "ko" else en
 
 
 def computer_name():
@@ -139,6 +115,12 @@ def settings():
                                                            ("auto", tr("자동으로", "automatic")),
                                                            ("off", tr("확인 안 함", "never check"))],
          {"auto": 1, "off": 2}.get(read("update"), 0)),
+        # usage stats (bin/hivemux-telemetry): the anonymous daily ping (on by default), the feature counts (only on yes)
+        # 사용 통계 (bin/hivemux-telemetry): 익명 하루 핑 (기본 켬), 기능별 횟수 (동의했을 때만)
+        ("ping", tr("사용 통계 · 하루 핑", "Usage stats · daily ping"), [("on", tr("켜기", "on")), ("off", tr("끄기", "off"))],
+         1 if read("telemetry") == "off" else 0),
+        ("usage", tr("사용 통계 · 기능별", "Usage stats · features"), [("off", tr("끄기", "off")), ("on", tr("켜기", "on"))],
+         1 if read("usage-stats") == "on" else 0),
     ]
 
 
@@ -146,6 +128,7 @@ def apply(key, value):
     if key in ("lang", "theme"):
         tmux("set", "-g", "@hivemux-" + key, value)
         save(key, value)
+        forget_lang()           # the new language at once / 새 언어를 바로
         # the sidebars read the language and the theme when they start / 사이드바는 시작할 때 언어와 테마를 읽는다
         subprocess.Popen([os.path.join(HERE, "hivemux-sidebar"), "respawn"], stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
@@ -176,17 +159,26 @@ def apply(key, value):
                 os.remove(os.path.join(DATA, f))
             except OSError:
                 pass
+    elif key in ("ping", "usage"):
+        # what bin/hivemux-telemetry reads; answered here, the sidebar's notice line goes / bin/hivemux-telemetry 가 읽는다.
+        # 여기서 답했으니 사이드바 안내 줄은 사라진다
+        save("telemetry" if key == "ping" else "usage-stats", value)
+        if not read("telemetry-noticed"):
+            save("telemetry-noticed", time.strftime("%Y-%m-%d"))
+        if key == "usage" and value == "off":
+            for f in ("usage-counts", "usage-counts.sending"):
+                try:
+                    os.remove(os.path.join(DATA, f))
+                except OSError:
+                    pass
     elif key == "width":
         subprocess.run([os.path.join(HERE, "hivemux-border"), "set", value], stdin=subprocess.DEVNULL,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def main():
-    fd = sys.stdin.fileno()
-    old = termios.tcgetattr(fd)
-    tty.setraw(fd)
-    out = sys.stdout
-    out.write("\x1b[?25l\x1b[?1000h\x1b[?1006h")
+    scr = Screen(mouse=True).start()
+    fd, out = scr.fd, scr.out
     sel, msg = 0, ""
     edit = None                            # the name being typed / 치고 있는 이름
     pending, due = None, 0                 # a width shown but not applied yet / 보이기만 하고 아직 적용하지 않은 폭
@@ -203,8 +195,9 @@ def main():
             buf = ["\x1b[H", bg(BG), "\x1b[2J"]
             rows_y = {}
             vx = max(20, cols - 22)            # value column / 값 열
+            gap = 2 if 2 * len(items) + 4 <= rows else 1     # a short popup: a row a line / 낮은 팝업: 한 줄에 하나
             for i, (key, label, values, cur) in enumerate(items):
-                y = 2 + i * 2
+                y = 2 + i * gap
                 rows_y[y] = i
                 v = values[cur][1]
                 on = i == sel
@@ -222,6 +215,10 @@ def main():
                     buf.append(f"\x1b[{y};1H   {fg(T2)}{label}\x1b[{y};{vx}H  {fg(T2)}{v}")
             note = tr("새 대화부터. 공유는 말할 때만 claude.ai 에", "From the next conversation; shared when you ask") \
                 if items[sel][0] == "pages" else \
+                tr("ID 없이 버전·OS 만. 경로·이름·친 글은 안 보냄", "No ID; version and OS only, never paths or names") \
+                if items[sel][0] == "ping" else \
+                tr("메뉴·명령 이름과 횟수만 보냅니다", "Only menu and command names, and how often") \
+                if items[sel][0] == "usage" else \
                 tr("넘으면 일을 정리하고 한도 시 이어 갈 계정으로 넘어갑니다", "Past it, Claudes wrap up and move to the limit's account") \
                 if items[sel][0].startswith("early") else tr("언어를 바꾸면 사이드바를 다시 띄웁니다", "Changing the language restarts the sidebars")
             buf.append(f"\x1b[{rows - 3};1H  {fg(T3)}{note}")
@@ -235,7 +232,7 @@ def main():
                 hint = (f"{fg(TEXT)}Enter{fg(T3)} {tr('이름 고치기', 'edit the name')}   {fg(T3)}"
                         f"{tr('벌 사무실과 원격 화면에 보입니다', 'shown in the bee office and on remote screens')}")
             buf.append(f"\x1b[{rows};1H  " + (msg or hint) + RST)
-            out.write("".join(buf))
+            out.write(frame("".join(buf), bg(BG)))
             out.flush()
             msg = ""
             if pending is not None and not select.select([fd], [], [], max(0, due - time.time()))[0]:
@@ -298,9 +295,7 @@ def main():
                         apply(key, values[n][0])
                 sel = max(0, min(sel, len(items) - 1))
     finally:
-        out.write("\x1b[?1000l\x1b[?1006l\x1b[?25h" + RST + "\x1b[2J")
-        out.flush()
-        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+        scr.end()
 
 
 def pick_width():
@@ -314,11 +309,8 @@ def pick_width():
         now = 32
     own = now
     sel = next((i for i, (w, _) in enumerate(PRESETS) if w == now), len(PRESETS))
-    fd = sys.stdin.fileno()
-    old = termios.tcgetattr(fd)
-    tty.setraw(fd)
-    out = sys.stdout
-    out.write("\x1b[?25l\x1b[?1000h\x1b[?1006h")
+    scr = Screen(mouse=True).start()
+    fd, out = scr.fd, scr.out
     try:
         while True:
             cols, rows = os.get_terminal_size()
@@ -341,7 +333,7 @@ def pick_width():
             hint = (f"{fg(TEXT)}Enter{fg(T3)} {tr('적용', 'apply')}  {fg(TEXT)}←→{fg(T3)} {tr('직접 폭', 'own width')}  "
                     f"{fg(TEXT)}Esc{fg(T3)} {tr('닫기', 'close')}")
             buf.append(f"\x1b[{rows};1H " + hint + RST)
-            out.write("".join(buf))
+            out.write(frame("".join(buf), bg(BG)))
             out.flush()
             data = os.read(fd, 256).decode(errors="ignore")
             for ch in re.findall(r"\x1b\[<\d+;\d+;\d+[Mm]|\x1b\[[0-9;]*[A-Za-z~]|\x1bO[A-Za-z]|\x1b|[\s\S]", data):
@@ -369,9 +361,7 @@ def pick_width():
                 elif ch in ("\r", "\n", " "):
                     return [w for w, _ in PRESETS][sel] if sel < len(PRESETS) else own
     finally:
-        out.write("\x1b[?1000l\x1b[?1006l\x1b[?25h" + RST + "\x1b[2J")
-        out.flush()
-        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+        scr.end()
 
 
 if __name__ == "__main__":

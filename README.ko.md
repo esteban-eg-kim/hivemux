@@ -336,11 +336,21 @@ hivemux-sidebar respawn            # 모든 사이드바 다시 띄우기
 touch ~/tmux_no_auto_restore       # 다음 시작 때 복원 건너뛰기
 ```
 
-사이드바에 오류가 나면 같은 칸에서 다시 시작하고, 무슨 일이 있었는지 `~/.local/share/hivemux/sidebar-errors.log`에 남깁니다. 버그를 알릴 때 함께 보내 주세요.
+사이드바에 오류가 나면 같은 칸에서 다시 시작하고, 무슨 일이 있었는지 `~/.local/share/hivemux/sidebar-errors.log`에 남깁니다. 그러면 사이드바에 **! 오류 보고하기**가 보입니다. 누르면 오류를 보여 주고, 그 내용을 채운 GitHub 이슈를 엽니다(홈 폴더와 사용자 이름은 가립니다). 보내기 전에 확인하고 고칠 수 있습니다. 바라는 점이나 불편한 점은 오른쪽 클릭 메뉴 → **피드백 보내기…**로 알려 주세요.
 
 Linux에서 `tmux 3.2: need 3.3 or newer`가 나오면 배포판의 tmux가 너무 오래된 것입니다(Ubuntu 22.04). Ubuntu 24.04 이상, Debian 12 이상, Fedora, Arch를 쓰세요.
 
 자세한 내용은 [hivemux.dev 문서](https://hivemux.dev/ko/docs/)나 그림 가이드 [`docs/guide.html`](docs/guide.html)([English](docs/guide.en.html))에 있습니다. 내려받아 브라우저로 여세요.
+
+## 사용 통계
+
+hivemux를 몇 명이 쓰는지 알기 위해 **하루에 한 번 익명 이벤트 하나**를 보냅니다. "오늘 실행됨"과 함께 hivemux 버전, OS와 CPU 종류, 설치 방법(Homebrew, git), 언어만 보냅니다. **ID가 없습니다**: 이벤트마다 새 무작위 값을 쓰므로 이틀을 이어 볼 수 없고, 사람이나 위치를 만들지 않습니다. 안내를 보기 전에는 아무것도 보내지 않습니다(`hivemux setup`, 또는 사이드바의 **i 익명 사용 통계 안내** 줄).
+
+동의하면(`hivemux setup`이나 그 줄에서 한 번 묻습니다) **기능별 사용 횟수**도 보냅니다. 전날 뒤로 몇 번 썼는지를 이름으로만 보냅니다: 오른쪽 클릭 메뉴 항목은 키 글자로(`menu.card.r`), 명령은 이름으로(`cli.connect`).
+
+보내지 않는 것: 경로, 프로젝트·대화·계정 이름, API 키, 친 글, Claude의 답.
+
+끄기: 설정 → **사용 통계**, `hivemux-telemetry ping off`, 또는 `DO_NOT_TRACK=1`(`HIVEMUX_NO_TELEMETRY=1`도 됩니다). 무엇이 켜져 있고 무엇이 보낼 차례인지: `hivemux-telemetry status`. 이벤트는 PostHog로 갑니다.
 
 ## 가이드
 

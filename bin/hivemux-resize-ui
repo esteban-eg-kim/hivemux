@@ -17,26 +17,14 @@ once, so the screen is sent once.
 
   hivemux-resize-ui <window_id> <sidebar pane id> <client tty>
 """
-import os, re, select, shutil, subprocess, sys, termios, tty, unicodedata
+import os, re, select, subprocess, sys, termios, tty, unicodedata
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from hivemux_popup import (tmux, tr, width, cut)  # what the popups share / 팝업이 함께 쓰는 것
 
-TMUX = shutil.which("tmux") or "/opt/homebrew/bin/tmux"
 HERE = os.path.dirname(os.path.realpath(__file__))
 MIN_W, WORK_MIN = 16, 41          # bin/hivemux-sidebar width_for / bin/hivemux-sidebar width_for 와 같다
 SGR = re.compile(r"\x1b\[([0-9;:]*)m")
 ESC = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;:?]*[A-Za-z]|\x1b.")
-
-
-def tmux(*a):
-    return subprocess.run([TMUX, *a], capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout
-
-
-def lang():
-    v = os.environ.get("HIVEMUX_LANG") or tmux("show", "-gqv", "@hivemux-lang").strip()
-    return "ko" if (v or os.environ.get("LANG", "")).startswith("ko") else "en"
-
-
-def tr(ko, en):
-    return ko if lang() == "ko" else en
 
 
 def cw(ch):

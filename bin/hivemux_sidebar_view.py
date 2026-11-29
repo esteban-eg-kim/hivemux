@@ -41,6 +41,39 @@ if FRAME_LOG:
 # render() 는 몇몇 전역 (스크롤, 버튼 자리) 을 읽고 쓴다. 자기 화면은 주 스레드에서, 쉬는 사이드바 화면은 쓰기
 # 스레드에서 그리니 한 번에 하나만
 RENDER_LOCK = threading.Lock()
+
+# Its code changed (an update, an edit): a sidebar on screen starts again on it, keeping its last frame. Each one
+# read the code when it started or woke, so windows showed old and new sidebars side by side (one that stayed on
+# screen kept the old for days). Only once the files stay the same for a check and compile: a half-written file
+# would crash it / 코드가 바뀌면 (업데이트, 수정) 화면의 사이드바는 마지막 화면을 둔 채 새 코드로 다시 시작한다.
+# 사이드바마다 시작하거나 깨어날 때 코드를 읽어서, 창마다 옛 사이드바와 새 사이드바가 섞였다 (화면에 계속 있던 것은
+# 며칠씩 옛 코드였다). 파일이 한 번 확인하는 동안 그대로이고 컴파일될 때만: 쓰다 만 파일이면 죽는다
+CODE = [os.path.realpath(__file__), os.path.join(os.path.dirname(os.path.realpath(__file__)), "hivemux-sidebar-view")]
+
+
+def code_sig():
+    try:
+        return tuple(os.stat(f).st_mtime_ns for f in CODE)
+    except OSError:
+        return None
+
+
+CODE_SIG = [code_sig(), None]       # (started on, seen last check) / (시작할 때의 것, 지난 확인 때 본 것)
+
+
+def code_changed():
+    now = code_sig()
+    seen, CODE_SIG[1] = CODE_SIG[1], now
+    if now is None or now == CODE_SIG[0] or now != seen:
+        return False
+    try:
+        for f in CODE:
+            with open(f) as src:
+                compile(src.read(), f, "exec")
+    except (OSError, SyntaxError, ValueError):
+        CODE_SIG[0] = now             # broken: not again until it changes / 망가짐: 다시 바뀔 때까지 시도하지 않는다
+        return False
+    return True
 # a popup of this tmux server is open (bin/hivemux-rename, -open, -settings, hm --ask) / 이 tmux 서버의 팝업이 열려 있다
 PAUSE = "/tmp/hivemux-pause-%d-%s" % (os.getuid(), subprocess.run([TMUX, "display", "-p", "#{pid}"], capture_output=True, text=True).stdout.strip())
 ORDER_FILE = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "hivemux", "session-order")
@@ -294,6 +327,15 @@ UPDATE_NEW = os.path.join(os.path.dirname(ORDER_FILE), "update-new")
 UPDATE_BTN = None    # row of the "update" line / "업데이트" 줄
 _update = [None, ""]
 _update_tick = [0.0]
+# Usage stats, feedback and error reports (bin/hivemux-telemetry): the line under the keys shows the last sidebar error
+# to report, else the usage stats notice until it is answered
+# 사용 통계, 피드백, 오류 보고 (bin/hivemux-telemetry): 키 아래 줄에 보고할 마지막 사이드바 오류를, 없으면 답할 때까지
+# 사용 통계 안내를 보인다
+DATA_DIR = os.path.dirname(ORDER_FILE)
+ERROR_REPORT = os.path.join(DATA_DIR, "error-report")
+USAGE_FILE = os.path.join(DATA_DIR, "usage-stats")
+COUNTS_FILE = os.path.join(DATA_DIR, "usage-counts")
+NOTE_BTN = None      # (row, "error" | "stats") of that line / 그 줄의 (줄, "error" | "stats")
 
 
 LIMITS = os.path.join(os.path.dirname(ORDER_FILE), "limits")
@@ -350,11 +392,12 @@ def week_limits():
 
 
 def limit_bar(ln, pct, n, bg=None):
-    """A thin bar of n cells, pct full, on bg; rows under each other stay apart / bg 위의 n 칸 가는 막대. 위아래 줄이
-    붙지 않는다"""
+    """A thin bar of n cells, pct full, on bg, at the middle of the line like the text beside it (▂ sat at its
+    bottom); rows under each other stay apart / bg 위의 n 칸 가는 막대. 옆 글자처럼 줄 가운데에 (▂ 는 아래에 붙었다).
+    위아래 줄이 붙지 않는다"""
     col = C["wait"] if pct >= 70 else C["run"]
     full = round(max(0.0, min(100.0, pct)) * n / 100)
-    ln.put("▂" * full, col, bg).put("▂" * (n - full), C["guide"], bg)
+    ln.put("━" * full, col, bg).put("━" * (n - full), C["guide"], bg)
     return ln
 
 
@@ -373,14 +416,53 @@ def update_new():
     return _update[1]
 
 
+def no_track():
+    """DO_NOT_TRACK / HIVEMUX_NO_TELEMETRY (the sidebar has tmux's global environment) / (사이드바는 tmux 전역 환경을 받는다)"""
+    return any(os.environ.get(k, "").strip().lower() not in ("", "0", "false", "no") for k in ("DO_NOT_TRACK", "HIVEMUX_NO_TELEMETRY"))
+
+
+def note_line():
+    """"error": a sidebar error to report; "stats": the usage stats question, not answered yet; else ""
+    "error": 보고할 사이드바 오류, "stats": 아직 답하지 않은 사용 통계 질문, 아니면 """""
+    if os.path.exists(ERROR_REPORT):
+        return "error"
+    if not os.path.exists(USAGE_FILE) and not no_track():
+        return "stats"
+    return ""
+
+
+def use(name):
+    """One use of a feature (menu.card.r), written only when you said yes to the feature counts; bin/hivemux-telemetry
+    sends how many of each, once a day / 기능을 한 번 씀. 기능별 횟수에 동의했을 때만 적는다. 하루 한 번
+    bin/hivemux-telemetry 가 이름별 횟수를 보낸다"""
+    try:
+        if no_track() or open(USAGE_FILE).read().strip() != "on":
+            return
+        if os.path.exists(COUNTS_FILE) and os.path.getsize(COUNTS_FILE) > 256 * 1024:
+            return
+        with open(COUNTS_FILE, "a") as f:
+            f.write(name + "\n")
+    except OSError:
+        pass
+
+
 def update_tick():
-    """Every 5 minutes, have bin/hivemux-update look if it is due (it keeps to once a day, one at a time)
-    5분마다 bin/hivemux-update 에게 때가 됐으면 확인하게 한다 (하루에 한 번, 한 번에 하나는 그쪽이 지킨다)"""
+    """Every 5 minutes, have bin/hivemux-update look if it is due (it keeps to once a day, one at a time), and
+    bin/hivemux-telemetry send the day's ping if it has not yet
+    5분마다 bin/hivemux-update 에게 때가 됐으면 확인하게 한다 (하루에 한 번, 한 번에 하나는 그쪽이 지킨다).
+    bin/hivemux-telemetry 에게는 오늘 핑을 아직 안 보냈으면 보내게 한다"""
     now = time.time()
     if now - _update_tick[0] < 300:
         return
     _update_tick[0] = now
     data = os.path.dirname(ORDER_FILE)
+    try:
+        sent = open(os.path.join(data, "telemetry-day")).read().strip() == time.strftime("%Y-%m-%d")
+    except OSError:
+        sent = False
+    if not sent and not no_track() and os.path.exists(os.path.join(data, "telemetry-noticed")):
+        subprocess.Popen([os.path.join(os.path.dirname(os.path.realpath(__file__)), "hivemux-telemetry"), "tick"],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     try:
         due = now - os.stat(os.path.join(data, "update-check")).st_mtime > 72000
     except OSError:
@@ -905,7 +987,8 @@ def render(items, current, w, h, cur_sess="", sessions=(), homes=()):
     one_row = 2 + sum(width(a) + 1 + width(b) for a, b in keys) + 4 <= w - 1
     key_rows = 1 if one_row else 2
     new = update_new()
-    extra = 1 if (dragging or new) else 0
+    note = note_line()
+    extra = 1 if (dragging or new or note) else 0
     foot = 2 + key_rows + extra + (rows_l + 2 if wl else 0)
     avail = h - foot - len(lines)       # rows for the list / 목록에 쓸 줄 수
     # If it does not fit, the list scrolls (cards stay two lines, projects stay apart)
@@ -964,14 +1047,30 @@ def render(items, current, w, h, cur_sess="", sessions=(), homes=()):
         lines.append(chip(k.put("    "), *keys[1]))
     else:
         lines += [k, chip(F().put("  "), *keys[1])]
-    global UPDATE_BTN
-    UPDATE_BTN = None
+    global UPDATE_BTN, NOTE_BTN
+    UPDATE_BTN = NOTE_BTN = None
     if dragging:
         lines.append(F().put("  ").put(" ↕ ", C["run"], C["run_bg_sel"]).put(tr("  놓을 곳에서 떼기", "  release to drop"), C["run"]))
     elif new:
         # a newer hivemux: a click opens the update (bin/hivemux-update) / 더 새 hivemux: 누르면 업데이트 (bin/hivemux-update)
         UPDATE_BTN = len(lines)
         lines.append(F().put("  ").put(f" {new} ", C["run"], C["run_bg_sel"]).put(tr("  hivemux 업데이트", "  update hivemux"), C["run"]))
+    elif note == "error":
+        # the last sidebar error: a click shows it and offers a GitHub issue (bin/hivemux-telemetry --error)
+        # 마지막 사이드바 오류: 누르면 보이고 GitHub 이슈를 권한다 (bin/hivemux-telemetry --error)
+        NOTE_BTN = (len(lines), note)
+        lines.append(F().put("  ").put(" ! ", C["run"], C["run_bg_sel"]).put(tr("  오류 보고하기", "  report an error"), C["run"]))
+    elif note == "stats":
+        # the usage stats notice: nothing is sent before it has been shown; a click asks about the feature counts
+        # 사용 통계 안내: 보이기 전에는 아무것도 보내지 않는다. 누르면 기능별 횟수를 묻는다
+        NOTE_BTN = (len(lines), note)
+        lines.append(F().put("  ").put(" i ", C["run"], C["run_bg_sel"]).put(tr("  익명 사용 통계 안내", "  anonymous usage stats"), C["run"]))
+        if not os.path.exists(os.path.join(DATA_DIR, "telemetry-noticed")):
+            try:
+                with open(os.path.join(DATA_DIR, "telemetry-noticed"), "w") as f:
+                    f.write(time.strftime("%Y-%m-%d") + "\n")
+            except OSError:
+                pass
     lines.append(F())                                     # a row under, so the strip ends at the window's foot / 아래 한 줄: 띠가 창 바닥까지
     # Rightmost column: resize grip, a 7-row pill at the vertical middle
     # 오른쪽 끝 칸: 폭 조절 핸들. 세로 가운데 7줄짜리 알약 모양 막대
@@ -1121,7 +1220,7 @@ def project_hidden(sess):
         return False
 
 
-def menu(y, pid=None, sess=None, items=(), homes=()):
+def menu(y, pid=None, sess=None, items=(), homes=(), x=1):
     """Open the right-click menu under row y. pid: a card, sess: a project header.
     It is drawn by the sidebar itself, not tmux display-menu: tmux 3.7 draws a pane's Korean (wide)
     text through menus and popups over it, so a menu over a printing Claude got garbled.
@@ -1199,11 +1298,14 @@ def menu(y, pid=None, sess=None, items=(), homes=()):
              None, (tr("원격 연결…", "Connect to…"), "c", lambda: bg_run(os.path.join(here, "hivemux-connect"), "--pick", client)),
              # narrow / medium / wide in one go: no drag over a slow connection / 좁게 / 보통 / 넓게를 한 번에: 느린 연결에서 끌지 않고
              (tr("사이드바 폭…", "Sidebar width…"), "w", lambda: bg_run(os.path.join(here, "hivemux-settings"), client, "width")),
-             (tr("설정…", "Settings…"), "s", lambda: bg_run(os.path.join(here, "hivemux-settings"), client))]
+             (tr("설정…", "Settings…"), "s", lambda: bg_run(os.path.join(here, "hivemux-settings"), client)),
+             # a GitHub issue filled in with the version and the OS (bin/hivemux-telemetry) / 버전과 OS 를 채운 GitHub 이슈
+             (tr("피드백 보내기…", "Send feedback…"), "?", lambda: bg_run(os.path.join(here, "hivemux-telemetry"), "feedback", client))]
     # card: the task name; project name row: the project; empty space: "New"
     # 카드: 작업 이름, 프로젝트 이름 줄: 프로젝트 이름, 빈 곳: "새로 만들기"
     title = tr("새로 만들기", "New") if empty else (next((task_name(p) for p in list(items) + list(homes) if p["pane_id"] == pid), "") if pid else "") or sess
-    MENU = {"rows": rows, "y": y, "sel": None, "title": title, "at": {}, "press": None}
+    kind = "empty" if empty else "home" if pid in home else "card" if pid else "project"
+    MENU = {"rows": rows, "y": y, "x": x, "sel": None, "title": title, "at": {}, "press": None, "kind": kind}
     sys.stdout.write("\x1b[?1003h")       # hover highlight: report plain moves too / 마우스만 움직여도 받아 강조
     sys.stdout.flush()
 
@@ -1223,9 +1325,10 @@ def menu_run(i):
     메뉴를 닫고 i 번 항목은 다음 화면을 그린 뒤 실행한다: 팝업은 그리기를 멈추고 화면을 찍어 가므로
     메뉴가 먼저 화면에서 사라져야 한다"""
     global PENDING
-    rows = MENU["rows"]
+    rows, kind = MENU["rows"], MENU.get("kind", "")
     menu_close()
     if 0 <= i < len(rows) and rows[i]:
+        use(f"menu.{kind}.{rows[i][1]}")         # by its key letter only / 키 글자로만
         PENDING = rows[i][2]
 
 
@@ -1240,7 +1343,16 @@ def draw_menu(lines, w, h):
     if len(shown) + 2 > h:
         shown = [(i, r) for i, r in shown if r is not None]
     shown = shown[:max(0, h - 2)]
-    bw = max(16, w - 3)                   # box: columns 1 .. w-3 (the last column is the grip) / 상자: 1 ~ w-3 열 (끝 칸은 핸들)
+    # box: as wide as its longest item (label, two spaces, "(k) "), at most columns 1 to w-3 (the last column is
+    # the grip); a longer title is cut. It took the sidebar's whole width: a wide sidebar gave a wide empty menu.
+    # It opens at the column clicked (a card in the second column got it at the left edge), moved left as far as
+    # it must to fit / 상자: 가장 긴 항목 (이름, 빈칸 둘, "(k) ") 만큼, 넓어도 1 열부터 w-3 열까지 (끝 칸은 핸들).
+    # 더 긴 제목은 줄인다. 사이드바 폭을 다 써서 넓은 사이드바에서는 메뉴도 넓고 비어 보였다. 클릭한 열에서 열고
+    # (두 번째 열의 카드에서도 왼쪽 끝에 나왔다), 넘치면 들어갈 만큼만 왼쪽으로 옮긴다
+    need = max([16] + [width(r[0]) + 10 for _, r in shown if r])
+    bw = max(16, min(need, w - 3))
+    left = max(1, min(MENU.get("x", 1), w - 2 - bw))
+    MENU["bw"], MENU["bx"] = bw, left
     bh = len(shown) + 2
     top = MENU["y"] + 1 if MENU["y"] + 1 + bh <= h else max(0, MENU["y"] - bh)
     edge, box, hi = (86, 94, 110), C["card_hi"], C["drop"]
@@ -1249,12 +1361,35 @@ def draw_menu(lines, w, h):
     def row(y, build):
         if not 0 <= y < len(lines):
             return
-        ln = Line(w, C["bg"]).put(" ")
-        build(ln)
-        ln.fill(w - 1)
-        if lines[y].cells:
-            ln.cells.append(lines[y].cells[-1])   # keep the grip / 핸들은 그대로
-            ln.n += 1
+        bl = Line(bw, C["bg"])
+        build(bl)
+        # the line under it shows on both sides of the box (the grip with it); a wide letter cut by an edge is a space
+        # 상자 양옆은 아래 줄이 그대로 보인다 (핸들도). 가장자리에 걸린 두 칸 글자는 빈칸으로
+        end = left + bl.n
+        ln = Line(w, C["bg"])
+        col = 0
+        for cell in lines[y].cells:
+            cw = width(cell[0])
+            if col + cw <= left:
+                ln.cells.append(cell)
+                ln.n += cw
+            elif col < left:
+                ln.cells.append((" ",) + tuple(cell[1:]))
+                ln.n += 1
+            col += cw
+        ln.fill(left)
+        ln.cells += bl.cells
+        ln.n = end
+        col = 0
+        for cell in lines[y].cells:
+            cw = width(cell[0])
+            if col >= end:
+                ln.cells.append(cell)
+                ln.n += cw
+            elif col + cw > end:
+                ln.cells.append((" ",) + tuple(cell[1:]))
+                ln.n += 1
+            col += cw
         lines[y] = ln
 
     title = fit(MENU["title"], bw - 6).rstrip()
@@ -1271,7 +1406,7 @@ def draw_menu(lines, w, h):
         MENU["at"][y] = i
         row(y, lambda ln, label=label, key=key, on=on, bgc=bgc: ln.put("│", edge, box)
             .put(" " + fit(label, bw - 8).rstrip(), C["text"] if on else C["text2"], bgc, on)
-            .fill(1 + bw - 5, bgc).put(f"({key}) ", C["text2"] if on else C["text3"], bgc).put("│", edge, box))
+            .fill(bw - 5, bgc).put(f"({key}) ", C["text2"] if on else C["text3"], bgc).put("│", edge, box))
     row(top + bh - 1, lambda ln: ln.put("╰" + "─" * (bw - 2) + "╯", edge, box))
 
 
@@ -1569,7 +1704,7 @@ def paint_resting(painted, scroll):
     한참 만에 돌아간 창이 그 화면을 보이다가 새 화면으로 튀었다. 보이는 사이드바 하나(칸 번호가 가장
     작은 것)가 그 칸들에 그려 준다. 보여 줄 것이 바뀌었거나 시간 표시가 30초 지났을 때만, 바뀐 줄만
     (매초 모두 그리면 CPU 코어의 3분의 1을 썼다) (painted: 칸 -> (크기, 줄들, 보여 준 것, 시각))"""
-    global SCROLL, SCROLL_TO, OFFICE_BTN, SHIFT_BTN, UPDATE_BTN, SPOTS, GLOWS
+    global SCROLL, SCROLL_TO, OFFICE_BTN, SHIFT_BTN, UPDATE_BTN, NOTE_BTN, SPOTS, GLOWS
     side = [p for p in PANES if p["pane_title"] == "hivemux-sidebar"]
     live = [p["pane_id"] for p in side if not p["@hivemux-rest"] and p["window_active"] == "1"
             and p["session_attached"] not in ("", "0")]
@@ -1588,7 +1723,7 @@ def paint_resting(painted, scroll):
     # 카드에 보이는 것만: 칸 제목은 Claude 가 일하는 동안 매초 바뀌어 (첫 글자가 돈다) 쉬는 사이드바를 매초 모두 다시 그렸다
     shows = repr([(q["pane_id"], q["session_name"], q["@claude_state"], task_name(q), state_line(q, q["@claude_state"])
                    if q["@claude_state"] in STATE_TEXT else "", q.get("@hivemux-team"), q.get("@hivemux-roleorder"), q.get("@hivemux-handoff"))
-                  for q in items + homes] + [sessions, scroll, clocked_out(), update_new(), REMOTE_MAC])
+                  for q in items + homes] + [sessions, scroll, clocked_out(), update_new(), note_line(), REMOTE_MAC])
     by_win = {}
     for q in PANES:
         by_win.setdefault(q["window_id"], []).append(q)
@@ -1609,12 +1744,12 @@ def paint_resting(painted, scroll):
             continue
         time.sleep(.003)     # on the writer thread: let the visible sidebar's frames through between panes / 쓰기 스레드에서: 칸 사이마다 보이는 사이드바의 프레임을 먼저 보낸다
         with RENDER_LOCK:
-            keep = SCROLL, SCROLL_TO, OFFICE_BTN, SHIFT_BTN, UPDATE_BTN, SPOTS, GLOWS
+            keep = SCROLL, SCROLL_TO, OFFICE_BTN, SHIFT_BTN, UPDATE_BTN, NOTE_BTN, SPOTS, GLOWS
             try:
                 SCROLL, SCROLL_TO = scroll, None       # as it will start when woken / 깨어날 때처럼
                 lines, _ = render(items, current, *size, cur_sess, sessions, homes)
             finally:
-                SCROLL, SCROLL_TO, OFFICE_BTN, SHIFT_BTN, UPDATE_BTN, SPOTS, GLOWS = keep
+                SCROLL, SCROLL_TO, OFFICE_BTN, SHIFT_BTN, UPDATE_BTN, NOTE_BTN, SPOTS, GLOWS = keep
         # the rows that changed, but all of them every 30 seconds: rows it took as unchanged may not be
         # what the pane shows (the sidebar drew there itself while awake)
         # 바뀐 줄만, 단 30초마다 모두: 안 바뀌었다고 본 줄이 칸에 보이는 것과 다를 수 있다 (깨어 있던
@@ -1676,6 +1811,7 @@ def main():
     waits = {}                       # pane -> (state time, dialog seen, polls without it) (see clear_answered) / 칸 -> (상태 시각, 승인 창 봤음, 안 보인 횟수)
     snap, last_poll, last_spin, last_board, last_badge, woke = None, 0.0, None, None, None, False
     hidden_at = None                 # since when hidden (see REST_SH) / 언제부터 숨었나 (REST_SH 참고)
+    code_at = time.time()            # last look at the code (code_changed) / 코드를 마지막으로 본 때 (code_changed)
     # Scroll is shared by every sidebar (each window has its own): after the wheel stops, this one
     # stores it in @hivemux-scroll and wakes the others, so the window you go to shows the same place
     # 스크롤은 모든 사이드바가 같이 쓴다 (창마다 사이드바가 따로 있다): 휠이 멈추면 @hivemux-scroll 에
@@ -1941,6 +2077,14 @@ def main():
                 act, PENDING = PENDING, None
                 act()
             hidden_at = None if visible else (hidden_at or time.time())
+            if time.time() - code_at >= 2 and not (MENU or DRAG or PENDING):
+                code_at = time.time()
+                if code_changed():
+                    out.flush()
+                    tcset(fd, old)
+                    os.environ["HIVEMUX_SIDEBAR_RESUMED"] = "1"      # the last frame is still up / 마지막 화면이 남아 있다
+                    os.environ.pop("HIVEMUX_SIDEBAR_CRASHES", None)
+                    os.execv(sys.executable, [sys.executable, CODE[1]])
             if hidden_at and time.time() - hidden_at >= REST and not (MENU or DRAG or scrolled):
                 w, h = os.get_terminal_size()
                 with RENDER_LOCK:
@@ -1992,7 +2136,9 @@ def main():
                     # The menu takes the mouse: hover highlights, a left click runs an item, a click
                     # elsewhere closes it, a right click elsewhere opens it there
                     # 메뉴가 마우스를 받는다: 올리면 강조, 왼쪽 클릭은 실행, 다른 곳 클릭은 닫기, 다른 곳 오른쪽 클릭은 거기서 다시 열기
-                    at = MENU["at"].get(row)
+                    # in the box: where and as wide as drawn (draw_menu) / 상자 안: 그린 자리와 폭 (draw_menu)
+                    bx = MENU.get("bx", 1)
+                    at = MENU["at"].get(row) if bx <= x - 1 < bx + MENU.get("bw", w_now) else None
                     if b in (32, 35, 34):            # move / 움직임
                         MENU["sel"] = at
                     elif b == 0 and kind == "M":
@@ -2006,7 +2152,7 @@ def main():
                             released = True
                     elif b == 2 and kind == "m":
                         if at is None and x < w_now:
-                            menu(row, pid=pick(targets, row, x), sess=pick(heads, row, x), items=items, homes=homes)
+                            menu(row, pid=pick(targets, row, x), sess=pick(heads, row, x), items=items, homes=homes, x=x - 1)
                     continue
                 if b in (64, 65):               # wheel: scroll the list 3 rows / 휠: 목록을 3줄씩 스크롤
                     SCROLL = max(0, SCROLL + (3 if b == 65 else -3))
@@ -2030,7 +2176,7 @@ def main():
                     # 카드: 작업 메뉴, 프로젝트 이름 줄이나 빈 곳: 새 Claude / 새 프로젝트 (빈 곳은 이 창의 프로젝트).
                     # 메뉴 키를 받도록 초점을 둔다
                     if x < w_now:
-                        menu(row, pid=pick(targets, row, x), sess=pick(heads, row, x), items=items, homes=homes)
+                        menu(row, pid=pick(targets, row, x), sess=pick(heads, row, x), items=items, homes=homes, x=x - 1)
                     else:
                         released = True
                     continue
@@ -2066,6 +2212,12 @@ def main():
                 if b == 0 and UPDATE_BTN is not None and row == UPDATE_BTN:
                     DRAG, released = None, True     # update hivemux / hivemux 업데이트
                     bg_run(os.path.join(os.path.dirname(os.path.realpath(__file__)), "hivemux-update"), "--popup",
+                           active_client(tmux("display", "-p", "-t", ME, "#{session_name}").strip()))
+                    continue
+                if b == 0 and NOTE_BTN is not None and row == NOTE_BTN[0]:
+                    DRAG, released = None, True     # the error to report, or the usage stats question / 보고할 오류, 또는 사용 통계 질문
+                    bg_run(os.path.join(os.path.dirname(os.path.realpath(__file__)), "hivemux-telemetry"),
+                           "--error" if NOTE_BTN[1] == "error" else "--ask",
                            active_client(tmux("display", "-p", "-t", ME, "#{session_name}").strip()))
                     continue
                 if b == 0 and SHIFT_BTN is not None and row == SHIFT_BTN:
@@ -2173,6 +2325,12 @@ def restart():
     try:
         with open(CRASH_LOG, "a") as f:
             f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + ME + "\n" + traceback.format_exc() + "\n")
+    except OSError:
+        pass
+    # the last one, for the "report an error" line (bin/hivemux-telemetry --error) / "오류 보고하기" 줄에 쓸 마지막 오류
+    try:
+        with open(os.path.join(os.path.dirname(CRASH_LOG), "error-report"), "w") as f:
+            f.write("hivemux sidebar " + time.strftime("%Y-%m-%d %H:%M:%S") + "\n" + traceback.format_exc())
     except OSError:
         pass
     quick = time.time() - STARTED < 60

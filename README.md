@@ -741,13 +741,36 @@ touch ~/tmux_no_auto_restore           # skip restore on next launch
 ```
 
 A sidebar that hits an error starts again in the same pane and writes what
-happened to `~/.local/share/hivemux/sidebar-errors.log`; include it when you
-report a bug.
+happened to `~/.local/share/hivemux/sidebar-errors.log`. The sidebar then shows
+**! report an error**: a click shows the error and opens a GitHub issue filled
+in with it (your home folder and user name hidden), for you to check before
+sending. Ideas and complaints: right-click menu → **Send feedback…**.
 
 On Linux, `tmux 3.2: need 3.3 or newer` means the distribution's tmux is too old
 (Ubuntu 22.04): use Ubuntu 24.04+, Debian 12+, Fedora or Arch.
 
 More in the docs at [hivemux.dev/docs](https://hivemux.dev/docs/), or the illustrated guide: [`docs/guide.en.html`](docs/guide.en.html) ([한국어](docs/guide.html)); download it and open it in a browser.
+
+## Usage stats
+
+To know how many people use hivemux, it sends **one anonymous event a day**: "it
+ran today", with the hivemux version, the OS and CPU kind, how it was installed
+(Homebrew, git) and the language. It carries **no ID**: every event gets a new
+random one, so two days can't be tied together, and no person or place is made
+of it. Nothing is sent before you have seen the notice (`hivemux setup`, or the
+sidebar's **i anonymous usage stats** line).
+
+Only if you say yes (asked once, in `hivemux setup` or from that line), it also
+sends **how many times each feature was used** since the day before, by name
+only: a right-click menu item by its key letter (`menu.card.r`) and a command
+(`cli.connect`).
+
+Never sent: paths, project, conversation or account names, API keys, what you
+type, what Claude says.
+
+Turn it off: Settings → **Usage stats**, `hivemux-telemetry ping off`, or
+`DO_NOT_TRACK=1` (also `HIVEMUX_NO_TELEMETRY=1`). See what is on and what waits
+to be sent: `hivemux-telemetry status`. The events go to PostHog.
 
 ## Guides
 

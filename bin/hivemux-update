@@ -23,7 +23,8 @@
 # All in functions, called on the last line: git pull or brew rewrites this very file while it runs, and bash reads
 # a script as it goes / 모두 함수 안에, 마지막 줄에서 부른다: git pull 이나 brew 가 실행 중인 이 파일을 바꾸는데
 # bash 는 스크립트를 읽어 가며 실행한다
-export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin"
+PATH="$(printf '%s' "$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin" | awk -v RS=: '$0 != "" && !s[$0]++ { printf "%s%s", n++ ? ":" : "", $0 }')"   # each folder once / 폴더마다 한 번씩
+export PATH
 TMUX_BIN="$(command -v tmux || echo /opt/homebrew/bin/tmux)"
 HM_BIN="$(cd "$(dirname "$(realpath "$0" 2>/dev/null || echo "$0")")" && pwd)"
 HM_ROOT="$(cd "$HM_BIN/.." && pwd)"
@@ -36,7 +37,8 @@ REPO=esteban-eg-kim/hivemux
 DAY=72000                             # 20 hours: once a day, give or take when the Mac wakes / 하루에 한 번쯤
 say() { local v="${HIVEMUX_LANG:-$("$TMUX_BIN" show -gqv @hivemux-lang 2>/dev/null)}"; if [[ "${v:-$LANG}" == ko* ]]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
 t() { "$TMUX_BIN" "$@" 2>/dev/null; }
-log() { mkdir -p "$DATA"; printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG"; }
+# past 1 MB the log is turned over, the last one kept as .1 (bin/hivemux_logs.py) / 1MB 를 넘으면 돌린다. 지난 것은 .1 로 하나만
+log() { mkdir -p "$DATA"; [ "$(wc -c 2>/dev/null < "$LOG" || echo 0)" -gt 1048576 ] && mv -f "$LOG" "$LOG.1"; printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG"; }
 installed() { sed -n 's/^VERSION="\(.*\)"/\1/p' "$HM_BIN/hivemux" | head -1; }
 newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]; }   # newer <a> <b>: a > b
 

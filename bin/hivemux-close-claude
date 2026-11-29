@@ -11,7 +11,8 @@
 # 그 칸을 닫는다 (사이드바 말고 남는 것이 없으면 창까지). 프로젝트의 마지막 창은 셸과 함께 남긴다: 닫으면
 # 프로젝트가 닫힌다. /exit 처럼 직접 닫은 것이라 재부팅이나 출근 때 다시 띄우지 않고, 그 벌은 퇴사한다. 대화는
 # 남아 `claude --resume` 으로 이어갈 수 있다.
-export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin"
+PATH="$(printf '%s' "$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin" | awk -v RS=: '$0 != "" && !s[$0]++ { printf "%s%s", n++ ? ":" : "", $0 }')"   # each folder once / 폴더마다 한 번씩
+export PATH
 TMUX_BIN="$(command -v tmux || echo /opt/homebrew/bin/tmux)"
 say() { local v="${HIVEMUX_LANG:-$("$TMUX_BIN" show -gqv @hivemux-lang 2>/dev/null)}"; if [[ "${v:-$LANG}" == ko* ]]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
 t() { "$TMUX_BIN" "$@" 2>/dev/null; }

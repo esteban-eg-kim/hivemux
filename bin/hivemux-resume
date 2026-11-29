@@ -14,14 +14,16 @@
 # 메시지가 없는 대화 (/clear 직후, 한 번도 묻지 않은 Claude) 는 이어 갈 것이 없다: Claude Code 가 "No conversation
 # found" 를 내고 칸에 셸만 남았는데 기록에는 다시 시작했다고 적혔다. 그런 것은 같은 이름으로 새로 시작한다.
 # 10초 뒤 다시 보고, 칸이 셸로 돌아와 있으면 마지막으로 나온 말과 함께 실패로 적는다. 종료 0: 재개, 3: 새로 시작.
-export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin"
+PATH="$(printf '%s' "$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin" | awk -v RS=: '$0 != "" && !s[$0]++ { printf "%s%s", n++ ? ":" : "", $0 }')"   # each folder once / 폴더마다 한 번씩
+export PATH
 TMUX_BIN="$(command -v tmux || echo /opt/homebrew/bin/tmux)"
 t() { "$TMUX_BIN" "$@" 2>/dev/null; }
 HM_BIN="$(cd "$(dirname "$(realpath "$0" 2>/dev/null || echo "$0")")" && pwd)"
 STATE_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/hivemux"
 SHELLS='^-?(zsh|bash|fish|sh|dash|tcsh|ksh|login)$'
 pane="$1" sid="$2" cwd="$3" LOG="${4:-$STATE_DIR/resume.log}"
-log() { printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG"; }
+# past 1 MB the log is turned over, the last one kept as .1 (bin/hivemux_logs.py) / 1MB 를 넘으면 돌린다. 지난 것은 .1 로 하나만
+log() { [ "$(wc -c 2>/dev/null < "$LOG" || echo 0)" -gt 1048576 ] && mv -f "$LOG" "$LOG.1"; printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG"; }
 [ -n "$pane" ] && [ -n "$sid" ] || { echo "usage: hivemux-resume <pane> <session id> <cwd> [<log>]" >&2; exit 2; }
 [ -n "$cwd" ] && [ -d "$cwd" ] || cwd=""
 # read now: switching account (bin/hivemux-account) sets it while a restart runs / 지금 읽는다: 계정 전환이 도중에 정한다

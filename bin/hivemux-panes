@@ -11,7 +11,8 @@ HM_BIN="$(cd "$(dirname "$(realpath "$0" 2>/dev/null || echo "$0")")" && pwd)"
 MAP="$STATE_DIR/panes.tsv"
 LOG="$STATE_DIR/panes.log"
 mkdir -p "$STATE_DIR"
-log() { printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG"; }
+# past 1 MB the log is turned over, the last one kept as .1 (bin/hivemux_logs.py) / 1MB 를 넘으면 돌린다. 지난 것은 .1 로 하나만
+log() { [ "$(wc -c 2>/dev/null < "$LOG" || echo 0)" -gt 1048576 ] && mv -f "$LOG" "$LOG.1"; printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG"; }
 
 save() {
   local tmp="$MAP.tmp.$$"

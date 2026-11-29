@@ -36,7 +36,12 @@ DATA = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.lo
 VENV = os.path.join(DATA, "sdk", "venv")
 HANDOFF = os.path.join(DATA, "handoff")
 PKGS = ["claude-agent-sdk", "prompt_toolkit", "pygments"]
-os.environ["PATH"] = os.environ.get("PATH", "") + ":/opt/homebrew/bin:/usr/local/bin:" + os.path.expanduser("~/.local/bin")
+# each folder once, the ones already there first: this runs again in the same process (bin/hivemux-sdk loads it
+# every few seconds; going back and forth execs), and PATH grew until nothing could start ("Argument list too long")
+# 폴더마다 한 번씩, 있던 것 먼저: 같은 프로세스에서 다시 돈다 (bin/hivemux-sdk 가 몇 초마다 읽는다, 오가며 exec 한다).
+# PATH 가 커져 아무것도 실행하지 못했다 ("Argument list too long")
+os.environ["PATH"] = ":".join(dict.fromkeys([d for d in os.environ.get("PATH", "").split(":") if d]
+                                            + ["/opt/homebrew/bin", "/usr/local/bin", os.path.expanduser("~/.local/bin")]))
 
 
 LANG = []
@@ -328,7 +333,7 @@ def wanted_key():
 
 def clean_env():
     for k in ("HIVEMUX_SDK", "HIVEMUX_SDK_ACCOUNT", "HIVEMUX_SDK_PROJECT", "HIVEMUX_SDK_FOR", "HIVEMUX_SDK_IN_VENV",
-              "HIVEMUX_SDK_KEY_ACCOUNT", "ANTHROPIC_API_KEY"):
+              "HIVEMUX_SDK_KEY_ACCOUNT", "ANTHROPIC_API_KEY", "HIVEMUX_BACK"):
         os.environ.pop(k, None)
 
 
@@ -393,7 +398,10 @@ def settle(sid):
     except OSError:
         return
     if answered_since(sid, since):
-        for p in (os.path.join(HANDOFF, f"{sid}.back.md"), sdk_file(sid), os.path.join(HANDOFF, f"{sid}.wrap.md")):
+        # the copies Claude Code was told to read (go_back) too: read by now, and nothing else removed them
+        # Claude Code 에게 읽으라고 한 사본 (go_back) 도: 이제 읽었고, 다른 데서는 지우지 않았다
+        for p in (os.path.join(HANDOFF, f"{sid}.back.md"), sdk_file(sid), os.path.join(HANDOFF, f"{sid}.wrap.md"),
+                  *glob.glob(os.path.join(HANDOFF, glob.escape(sid) + ".back-2*.md"))):
             try:
                 os.unlink(p)
             except OSError:
@@ -426,6 +434,13 @@ def go_back(sid, argv, carry=None):
         if os.path.exists(back) or os.path.exists(sdk_file(sid)):
             open(pending_file(sid), "w").close()
         if os.path.exists(back):
+            # one copy: the Claude Code started now is told to read this one, the earlier ones were for Claudes gone
+            # 사본은 하나: 지금 띄우는 Claude Code 에게 이것을 읽게 한다. 앞의 것들은 이미 없는 Claude 의 것이었다
+            for old in glob.glob(os.path.join(HANDOFF, glob.escape(sid) + ".back-2*.md")):
+                try:
+                    os.unlink(old)
+                except OSError:
+                    pass
             kept = os.path.join(HANDOFF, f"{sid}.back-{time.strftime('%Y%m%d-%H%M%S')}.md")
             shutil.copyfile(back, kept)
             args.append(tr(f"이 대화가 구독을 쓸 수 없어 멈춘 동안 API (Agent SDK) 로 일을 이어 했습니다. 한 일은 {kept} 에 있습니다. "
@@ -439,6 +454,11 @@ def go_back(sid, argv, carry=None):
         else:
             args.append(carry)
     clean_env()
+    # back.md stays until settle: without this, bin/hivemux-claude would see it and send the conversation here again,
+    # over and over / back.md 는 settle 까지 남는다: 이것이 없으면 bin/hivemux-claude 가 그것을 보고 대화를 다시
+    # 여기로 보내 끝없이 돈다
+    if sid:
+        os.environ["HIVEMUX_BACK"] = sid
     hc = os.path.join(HERE, "hivemux-claude")
     os.execv(hc, [hc, *args])
 
@@ -1974,7 +1994,15 @@ async def run(argv):
             else:
                 tx.reply(f"{GRAY}Effort: {effort[0] or tr('기본', 'default')} · /effort low|medium|high|xhigh|max{RST}")
         elif cmd == "/back":
-            st["back"] = True
+            # still limited (or the project's account is an API key itself): bin/hivemux-claude would only bring it
+            # back here, with the "read what was done" prompt as a paid turn
+            # 아직 한도 (또는 프로젝트 계정이 API 키 자체): bin/hivemux-claude 가 여기로 다시 보낼 뿐이고, "한 일을 읽어라"
+            # 프롬프트가 돈 드는 턴이 된다
+            if can_go_back():
+                st["back"] = True
+            else:
+                tx.reply(GRAY + tr("이 프로젝트의 구독을 아직 쓸 수 없어 돌아가지 않습니다 (한도가 풀리면 저절로 돌아갑니다)",
+                                   "Not going back: this project's subscription can't be used yet (it goes back by itself once it can)") + RST)
         elif cmd in ("/exit", "/quit"):
             st["done"] = True
         elif cmd == "/clear":

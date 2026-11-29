@@ -25,58 +25,19 @@ Enter with another editor and Ctrl+F, which would otherwise open it on this Mac 
 그런 화면에서 Tab 은 파일을 그 Mac 으로 복사해 기본 앱으로 연다 (bin/hivemux-show). 다른 편집기의 Enter 와
 Ctrl+F 도 그렇게 한다. 아니면 아무도 안 보는 이 Mac 에서 열리기 때문이다.
 """
-import glob, json, shutil, os, re, subprocess, sys, termios, time, tty, unicodedata, urllib.parse
+import functools, glob, json, shutil, os, re, subprocess, sys, time, urllib.parse
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from hivemux_popup import (TMUX, tmux, tr, TEXT, T2, T3, ACC, SEL_BG, BG, RST, BOLD, fg, bg, width, cut, cut_left, frame, keys, read_keys, Screen)  # what the popups share / 팝업이 함께 쓰는 것
 
-TMUX = shutil.which("tmux") or "/opt/homebrew/bin/tmux"
 OS = os.path.join(os.path.dirname(os.path.realpath(__file__)), "hivemux-os")   # open, copy on macOS or Linux / macOS 나 Linux 에서 열기, 복사
 
 
-def _is_ko():
-    """UI language: HIVEMUX_LANG > tmux @hivemux-lang (set by hivemux setup) > LANG / 화면 언어: HIVEMUX_LANG > tmux @hivemux-lang (hivemux setup 이 정함) > LANG"""
-    v = os.environ.get("HIVEMUX_LANG") or subprocess.run([TMUX, "show", "-gqv", "@hivemux-lang"],
-                                                          capture_output=True, text=True).stdout.strip()
-    return (v or os.environ.get("LANG", "")).startswith("ko")
-
-
-KO = _is_ko()
-
-
-def tr(ko, en):
-    return ko if KO else en
 PANE = sys.argv[1] if len(sys.argv) > 1 else ""
 CLIENT = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] != "--list" else ""
 VSCODE = os.path.exists("/Applications/Visual Studio Code.app")
 # editor for Enter (Settings → Editor, @hivemux-editor) / Enter 로 열 편집기 (설정 → 편집기)
 EDITORS = {"vscode": ("VS Code", "Visual Studio Code", None), "cursor": ("Cursor", "Cursor", None),
            "zed": ("Zed", "Zed", "zed"), "sublime": ("Sublime Text", "Sublime Text", "subl")}
-
-TEXT, T2, T3 = (230, 233, 239), (154, 163, 178), (98, 106, 120)
-ACC, SEL_BG, BG = (90, 169, 255), (42, 47, 58), (30, 33, 40)
-
-
-def fg(c): return "\x1b[38;2;%d;%d;%dm" % c
-def bg(c): return "\x1b[48;2;%d;%d;%dm" % c
-RST, BOLD = "\x1b[0m", "\x1b[1m"
-
-
-def tmux(*a):
-    return subprocess.run([TMUX, *a], capture_output=True, text=True).stdout
-
-
-def width(s):
-    return sum(0 if unicodedata.combining(c) else 2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in s)
-
-
-def cut_left(s, w):
-    """Shorten from the left (…) to width w; the end of a path matters most. / 앞을 줄여서(…) 폭 w에 맞춘다. 경로는 끝부분이 중요하다."""
-    if width(s) <= w:
-        return s
-    out = ""
-    for c in reversed(s):
-        if width(out) + width(c) > w - 1:
-            break
-        out = c + out
-    return "…" + out
 
 
 # Path candidates: /abs, ~/home, ./rel, ../rel, a/b with a slash, or name.ext
@@ -277,6 +238,7 @@ def run(cmd, **kw):
     subprocess.run(cmd, **kw)
 
 
+@functools.lru_cache(None)      # asked once: each screen asked tmux again / 한 번만 묻는다: 화면마다 tmux 에 다시 물었다
 def editor():
     e = tmux("show", "-gqv", "@hivemux-editor").strip()
     return e if e in EDITORS or e == "default" else ("vscode" if VSCODE else "default")
@@ -286,6 +248,7 @@ def editor_name(e):
     return EDITORS[e][0] if e in EDITORS else tr("텍스트 편집기", "text editor")
 
 
+@functools.lru_cache(None)
 def from_mac():
     """The Mac this popup's screen is attached from, if its hivemux-ports is polling (bin/hivemux-ports)
     이 팝업이 뜬 화면이 붙어 온 Mac. 그 Mac 의 hivemux-ports 가 묻고 있을 때만 (bin/hivemux-ports)"""
@@ -350,11 +313,9 @@ def open_editor(it):
 
 def main():
     items, bases = candidates(PANE)
-    fd = sys.stdin.fileno()
-    old = termios.tcgetattr(fd)
-    tty.setraw(fd)
-    out = sys.stdout
-    q, sel, top, msg = "", 0, 0, ""
+    scr = Screen().start()
+    fd, out = scr.fd, scr.out
+    q, sel, top, msg, pending = "", 0, 0, "", []
     try:
         while True:
             cols, rows = os.get_terminal_size()
@@ -393,10 +354,16 @@ def main():
                            f"{fg(TEXT)}Tab{fg(T3)} {tr(f'{there} 기본 앱', f'default app on {there}')}   "
                            f"{fg(TEXT)}^Y{fg(T3)} {tr('복사', 'copy')}   {fg(TEXT)}Esc{fg(T3)} {tr('닫기', 'close')}")
             buf.append("  " + hint + RST)
-            out.write("".join(buf))
-            out.flush()
-            msg = ""
-            ch = os.read(fd, 32).decode(errors="ignore")
+            # drawn once the keys read are all done: a held arrow key comes several to a read
+            # 읽은 키를 다 처리한 뒤에 그린다: 누르고 있는 화살표 키는 한 번에 여러 개가 온다
+            if not pending:
+                out.write(frame("".join(buf), bg(BG)))
+                out.flush()
+                msg = ""
+                pending = read_keys(fd, 64)
+                if not pending:
+                    continue
+            ch = pending.pop(0)
             if ch in ("\x1b", "\x03") or ch == "\x1bq":
                 return
             if ch in ("\x1b[A", "\x10", "\x1bOA"):
@@ -447,9 +414,7 @@ def main():
             elif ch.isprintable() and not ch.startswith("\x1b"):
                 q += ch; sel = 0
     finally:
-        out.write(RST + "\x1b[2J")
-        out.flush()
-        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+        scr.end()
 
 
 if __name__ == "__main__":

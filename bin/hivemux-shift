@@ -21,7 +21,8 @@
 # 끄고 (SIGTERM), 일하거나 기다리는 Claude 는 야근하다 끝나면 끈다. 칸에는 셸과 세션 id 가 남는다. 출근: 셸만
 # 남은 칸마다 `claude --resume <id>` (재부팅 뒤와 같다, bin/hivemux-panes). 아직 야근 중이면 표시만 푼다.
 # 퇴근 중에는 재부팅해도 다시 띄우지 않는다 (bin/hivemux-panes 가 shift 파일을 본다).
-export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin"
+PATH="$(printf '%s' "$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin" | awk -v RS=: '$0 != "" && !s[$0]++ { printf "%s%s", n++ ? ":" : "", $0 }')"   # each folder once / 폴더마다 한 번씩
+export PATH
 TMUX_BIN="$(command -v tmux || echo /opt/homebrew/bin/tmux)"
 say() { local v="${HIVEMUX_LANG:-$("$TMUX_BIN" show -gqv @hivemux-lang 2>/dev/null)}"; if [[ "${v:-$LANG}" == ko* ]]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
 t() { "$TMUX_BIN" "$@" 2>/dev/null; }
@@ -29,7 +30,8 @@ HM_BIN="$(cd "$(dirname "$(realpath "$0" 2>/dev/null || echo "$0")")" && pwd)"
 STATE_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/hivemux"
 SHIFT="$STATE_DIR/shift" LIST="$STATE_DIR/offwork.tsv" LOG="$STATE_DIR/shift.log"
 mkdir -p "$STATE_DIR"
-log() { printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG"; }
+# past 1 MB the log is turned over, the last one kept as .1 (bin/hivemux_logs.py) / 1MB 를 넘으면 돌린다. 지난 것은 .1 로 하나만
+log() { [ "$(wc -c 2>/dev/null < "$LOG" || echo 0)" -gt 1048576 ] && mv -f "$LOG" "$LOG.1"; printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG"; }
 SHELLS='^-?(zsh|bash|fish|sh|dash|tcsh|ksh|login)$'
 
 claude_pid() { ps -ax -o pid=,ppid=,comm= | awk -v p="$1" '$2 == p && $3 ~ /(^|\/)(claude|node)$/ { print $1; exit }'; }

@@ -1,0 +1,404 @@
+#!/usr/bin/env python3
+"""Usage stats, feedback and error reports. What is sent, and how to turn it off: README.md "Usage stats".
+사용 통계, 피드백, 오류 보고. 무엇을 보내는지, 어떻게 끄는지: README.ko.md "사용 통계".
+
+  hivemux-telemetry tick              (from the sidebars) once a day: the anonymous ping, and the feature counts
+                                      when you said yes / (사이드바가) 하루 한 번: 익명 핑, 동의했으면 기능별 횟수
+  hivemux-telemetry status            what is on, what waits to be sent / 무엇이 켜져 있고 무엇이 보낼 차례인지
+  hivemux-telemetry ping on|off       the daily ping (on by default) / 하루 핑 (기본 켬)
+  hivemux-telemetry usage on|off      the feature counts (only after you say yes) / 기능별 횟수 (동의한 뒤에만)
+  hivemux-telemetry ask               the question, in the terminal (hivemux setup) / 질문을 터미널에서 (hivemux setup)
+  hivemux-telemetry --ask <client>    the same in a popup (the sidebar's notice line) / 같은 것을 팝업에서 (사이드바 안내 줄)
+  hivemux-telemetry feedback [<client>]   a new GitHub issue, filled in with the version and the OS, in the browser
+                                      of the computer you look from / 버전과 OS 를 채운 새 GitHub 이슈를 보고 있는
+                                      컴퓨터의 브라우저에서
+  hivemux-telemetry --error <client>  the last sidebar error in a popup, and a GitHub issue with it if you say so
+                                      / 마지막 사이드바 오류를 팝업으로 보이고, 원하면 그 내용으로 GitHub 이슈
+
+The daily ping: one event a day, "the app ran today", with the version, the OS, the CPU kind, how it was installed
+and the language. No ID: each event has a new random one, so two days can not be tied together; PostHog makes no
+person of it and looks up no place. The feature counts (only if you said yes): how many times each menu item and
+each hivemux command was used since the last send, by name only (e.g. menu.card.r, cli.connect). Never sent: paths,
+project, conversation or account names, keys, what you type, what Claude says.
+Off: Settings → Usage stats, `hivemux-telemetry ping off`, or DO_NOT_TRACK=1 / HIVEMUX_NO_TELEMETRY=1 (also in
+tmux's global environment). Nothing is sent before the notice has been shown once (hivemux setup, or the sidebar's
+notice line).
+하루 핑: 하루에 한 번 "오늘 실행됨" 이벤트 하나. 버전, OS, CPU 종류, 설치 방법, 언어. ID 없음: 이벤트마다 새 무작위
+값이라 이틀을 이어 볼 수 없다. PostHog 는 사람을 만들지 않고 위치도 찾지 않는다. 기능별 횟수 (동의했을 때만):
+지난번 보낸 뒤로 메뉴 항목과 hivemux 명령을 몇 번 썼는지, 이름만 (예: menu.card.r, cli.connect). 보내지 않는 것:
+경로, 프로젝트·대화·계정 이름, 키, 친 글, Claude 의 답.
+끄기: 설정 → 사용 통계, `hivemux-telemetry ping off`, 또는 DO_NOT_TRACK=1 / HIVEMUX_NO_TELEMETRY=1 (tmux 전역
+환경에 있어도). 안내가 한 번 보이기 전에는 아무것도 보내지 않는다 (hivemux setup, 또는 사이드바 안내 줄).
+"""
+import datetime, json, os, platform, re, shutil, subprocess, sys, time, urllib.parse, urllib.request, uuid
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+DATA = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "hivemux")
+TMUX = shutil.which("tmux") or "/opt/homebrew/bin/tmux"
+REPO = "esteban-eg-kim/hivemux"
+# PostHog's project key is meant to be public (it can only send events); HIVEMUX_POSTHOG_KEY / _HOST: another (tests)
+# PostHog 프로젝트 키는 공개해도 되는 키다 (이벤트를 보내기만 한다). HIVEMUX_POSTHOG_KEY / _HOST: 다른 것 (시험용)
+POSTHOG_KEY = os.environ.get("HIVEMUX_POSTHOG_KEY", "phc_ouB55UcVtsNXRPFWuN5u4Mp3SJSV6VQkDCCagM2Ekf9Z")
+POSTHOG_HOST = os.environ.get("HIVEMUX_POSTHOG_HOST", "https://us.i.posthog.com")
+
+PING = os.path.join(DATA, "telemetry")             # "off": no daily ping / "off": 하루 핑 없음
+USAGE = os.path.join(DATA, "usage-stats")          # "on" / "off"; none: not asked yet / 없으면 아직 묻지 않음
+NOTICED = os.path.join(DATA, "telemetry-noticed")  # the notice has been shown / 안내를 보였다
+DAY = os.path.join(DATA, "telemetry-day")          # the day of the last send / 마지막으로 보낸 날
+TRIED = os.path.join(DATA, "telemetry-tried")      # the last try (offline: again in an hour) / 마지막 시도 (오프라인: 한 시간 뒤 다시)
+COUNTS = os.path.join(DATA, "usage-counts")        # one line a use, by the callers / 쓸 때마다 한 줄 (부르는 쪽이 적는다)
+ERROR = os.path.join(DATA, "error-report")         # the last sidebar error, until reported or dismissed / 마지막 사이드바 오류
+
+
+def read(path):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def write(path, value):
+    os.makedirs(DATA, exist_ok=True)
+    with open(path + ".tmp", "w") as f:
+        f.write(value + "\n")
+    os.replace(path + ".tmp", path)
+
+
+def tmux(*a):
+    return subprocess.run([TMUX, *a], capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout
+
+
+def tr(ko, en):
+    v = os.environ.get("HIVEMUX_LANG") or tmux("show", "-gqv", "@hivemux-lang").strip()
+    return ko if (v or os.environ.get("LANG", "")).startswith("ko") else en
+
+
+def env_off():
+    """DO_NOT_TRACK / HIVEMUX_NO_TELEMETRY, here or in tmux's global environment (the sidebars run under tmux, which
+    may have started before the shell set it) / 여기나 tmux 전역 환경에 (사이드바는 tmux 아래에서 도는데, tmux 는
+    셸이 그 값을 정하기 전에 시작했을 수 있다)"""
+    yes = lambda v: v.strip().lower() not in ("", "0", "false", "no")
+    if any(yes(os.environ.get(k, "")) for k in ("DO_NOT_TRACK", "HIVEMUX_NO_TELEMETRY")):
+        return True
+    for line in tmux("show-environment", "-g").splitlines():
+        k, _, v = line.partition("=")
+        if k in ("DO_NOT_TRACK", "HIVEMUX_NO_TELEMETRY") and yes(v):
+            return True
+    return False
+
+
+def ping_on():
+    return read(PING) != "off" and not env_off()
+
+
+def usage_on():
+    return read(USAGE) == "on" and not env_off()
+
+
+def version():
+    m = re.search(r'^VERSION="([^"]+)"', read(os.path.join(HERE, "hivemux")), re.M)
+    return m.group(1) if m else ""
+
+
+def install_kind():
+    """brew, git (install.sh), dev (a source checkout) or other, as bin/hivemux-update tells them apart
+    bin/hivemux-update 처럼 brew, git (install.sh), dev (소스 폴더), other 를 가른다"""
+    root = os.path.dirname(HERE)
+    if "/Cellar/hivemux/" in root or "/opt/hivemux/" in root:
+        return "brew"
+    if os.path.exists(os.path.join(root, ".git")):
+        sparse = subprocess.run(["git", "-C", root, "config", "core.sparseCheckout"], capture_output=True, text=True).stdout.strip()
+        return "git" if sparse == "true" else "dev"
+    return "other"
+
+
+def os_name():
+    return {"Darwin": "macos", "Linux": "linux"}.get(platform.system(), platform.system().lower())
+
+
+def os_version():
+    """macOS 15.2, or the distribution (Ubuntu 24.04) / macOS 15.2, 또는 배포판 (Ubuntu 24.04)"""
+    if platform.system() == "Darwin":
+        return "macOS " + (platform.mac_ver()[0] or platform.release())
+    rel = read("/etc/os-release")
+    m = re.search(r'^PRETTY_NAME="?([^"\n]+)', rel, re.M)
+    return m.group(1) if m else "Linux " + platform.release()
+
+
+def event(name, props):
+    """An event with nothing that ties it to you: a new random ID, no person, no place
+    나와 이어지는 것이 없는 이벤트: 새 무작위 ID, 사람 없음, 위치 없음"""
+    return {"event": name, "distinct_id": str(uuid.uuid4()),
+            "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "properties": {**props, "$process_person_profile": False, "$geoip_disable": True, "$lib": "hivemux"}}
+
+
+def send(batch):
+    if not POSTHOG_KEY:                     # no project yet: nothing goes anywhere / 프로젝트가 아직 없다: 아무 데도 안 간다
+        return False
+    body = json.dumps({"api_key": POSTHOG_KEY, "batch": batch}).encode()
+    req = urllib.request.Request(POSTHOG_HOST.rstrip("/") + "/batch/", data=body,
+                                 headers={"Content-Type": "application/json", "User-Agent": "hivemux"})
+    try:
+        with urllib.request.urlopen(req, timeout=8) as r:
+            return 200 <= r.status < 300
+    except Exception:
+        return False
+
+
+def counted():
+    """The uses written since the last send, by name; the file is taken first so new uses go to a new one
+    지난번 보낸 뒤 적힌 사용 횟수 (이름별). 파일을 먼저 가져가서 새로 쓰는 것은 새 파일로 간다"""
+    sending = COUNTS + ".sending"
+    if os.path.exists(COUNTS) and not os.path.exists(sending):
+        os.replace(COUNTS, sending)
+    n = {}
+    for line in read(sending).splitlines():
+        name = line.strip()
+        if re.fullmatch(r"[a-z0-9_.?-]{1,40}", name):        # names only, nothing else gets through / 이름만 통과
+            n[name] = n.get(name, 0) + 1
+    return n
+
+
+def tick():
+    """Once a day, at most one sidebar at a time; offline: again in an hour
+    하루에 한 번, 사이드바 하나씩. 오프라인이면 한 시간 뒤 다시"""
+    today = datetime.date.today().isoformat()
+    if read(DAY) == today or not os.path.exists(NOTICED):
+        return
+    if not ping_on():
+        for p in (COUNTS, COUNTS + ".sending"):            # off: nothing kept either / 끔: 남겨 두지도 않는다
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+        return
+    try:
+        if time.time() - os.stat(TRIED).st_mtime < 3600:
+            return
+    except OSError:
+        pass
+    lock = os.path.join(DATA, "telemetry.lock")
+    try:
+        os.mkdir(lock)
+    except FileExistsError:
+        try:
+            if time.time() - os.stat(lock).st_mtime < 600:
+                return
+        except OSError:
+            return
+    except OSError:
+        return
+    try:
+        write(TRIED, today)
+        lang = "ko" if tr("ko", "en") == "ko" else "en"
+        batch = [event("hivemux_daily", {"version": version(), "os": os_name(), "arch": platform.machine(),
+                                         "install": install_kind(), "lang": lang})]
+        counts = counted() if usage_on() else {}
+        if not usage_on():
+            for p in (COUNTS, COUNTS + ".sending"):
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+        batch += [event("hivemux_feature", {"feature": k, "count": v, "version": version()}) for k, v in sorted(counts.items())]
+        if send(batch):
+            write(DAY, today)
+            try:
+                os.remove(COUNTS + ".sending")
+            except OSError:
+                pass
+    finally:
+        try:
+            os.rmdir(lock)
+        except OSError:
+            pass
+
+
+def notice():
+    return tr("hivemux 는 하루에 한 번 \"오늘 실행됨\"을 익명으로 보냅니다: 버전, OS, 설치 방법, 언어만 보내고 ID 는 붙이지 "
+              "않습니다. 끄기: 설정 → 사용 통계, 또는 DO_NOT_TRACK=1.",
+              "hivemux sends one anonymous \"it ran today\" a day: the version, the OS, how it was installed and the "
+              "language, with no ID. Turn it off in Settings → Usage stats, or with DO_NOT_TRACK=1.")
+
+
+def question():
+    return tr("기능별 사용 횟수도 보낼까요? 어느 메뉴와 명령을 몇 번 썼는지만 보냅니다 (예: 새 Claude 3번). 경로, "
+              "프로젝트·대화·계정 이름, 친 글은 보내지 않습니다. 설정 → 사용 통계에서 언제든 바꿀 수 있어요.",
+              "Also share how often each feature is used? Only which menu items and commands, and how many times "
+              "(e.g. New Claude: 3). No paths, no project, conversation or account names, nothing you type. "
+              "Change it any time in Settings → Usage stats.")
+
+
+def ask_cli():
+    """hivemux setup: the notice, then the question (no: the default) / hivemux setup: 안내 뒤 질문 (기본은 아니오)"""
+    print("  " + notice())
+    write(NOTICED, datetime.date.today().isoformat())
+    if os.path.exists(USAGE) or env_off():
+        return
+    if not sys.stdin.isatty():
+        return
+    print("  " + question())
+    try:
+        a = input("  [y/N] ").strip().lower()
+    except EOFError:
+        a = ""
+    write(USAGE, "on" if a.startswith("y") else "off")
+
+
+def ask_ui():
+    """Inside the popup: the notice, the question, two buttons; Esc is no / 팝업 안: 안내, 질문, 버튼 둘. Esc 는 아니오"""
+    write(NOTICED, read(NOTICED) or datetime.date.today().isoformat())
+    print()
+    for para in (notice(), question()):
+        print(wrap(para, 2))
+        print()
+    yes = subprocess.run([os.path.join(HERE, "hivemux-confirm"), tr("횟수도 보내기", "Share counts"),
+                          tr("하루 핑만", "Daily ping only")]).returncode == 0
+    write(USAGE, "on" if yes else "off")
+
+
+def wrap(text, indent):
+    """Wrap to the popup's width, Korean counting two columns / 팝업 폭에 맞춰 줄 바꿈 (한글은 두 칸)"""
+    import unicodedata
+    w = max(20, shutil.get_terminal_size((60, 20)).columns - indent * 2)
+    out, line, n = [], "", 0
+    for word in text.split(" "):
+        ww = sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in word)
+        if line and n + 1 + ww > w:
+            out.append(line)
+            line, n = word, ww
+        else:
+            line, n = (line + " " + word if line else word), (n + 1 + ww if line else ww)
+    out.append(line)
+    return "\n".join(" " * indent + l for l in out)
+
+
+def popup(client, arg, title, w, h):
+    """The same script in a popup on that screen (bin/hivemux-modal) / 그 화면의 팝업에서 이 스크립트 (bin/hivemux-modal)"""
+    subprocess.run([os.path.join(HERE, "hivemux-modal"), client, "-E", "-w", str(w), "-h", str(h), "-b", "rounded",
+                    "-T", f"#[fg=#e6e9ef,bold] {title} ", "-S", "fg=#5aa9ff", "-s", "bg=#1e2128",
+                    " ".join(map(_q, [os.path.realpath(__file__), arg, client]))])
+
+
+def _q(s):
+    import shlex
+    return shlex.quote(s)
+
+
+def tool_version(cmd):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=5).stdout.strip().splitlines()[0]
+    except Exception:
+        return ""
+
+
+def environment():
+    return "\n".join(f"- {k}: {v}" for k, v in (
+        ("hivemux", f"{version()} ({install_kind()})"), ("OS", f"{os_version()} ({platform.machine()})"),
+        ("tmux", tool_version([TMUX, "-V"])), ("Claude Code", tool_version(["claude", "--version"]))) if v)
+
+
+def hide_me(text):
+    """Your home folder and user name out of the text (paths in a traceback) / 홈 폴더와 사용자 이름을 가린다 (오류 속 경로)"""
+    home = os.path.expanduser("~")
+    text = text.replace(home, "~")
+    user = os.environ.get("USER") or os.path.basename(home)
+    return re.sub(r"\b" + re.escape(user) + r"\b", "<user>", text) if len(user) > 2 else text
+
+
+def open_url(url, client):
+    """In the browser of the computer you look from (bin/hivemux-show) / 보고 있는 컴퓨터의 브라우저에서 (bin/hivemux-show)"""
+    subprocess.Popen([os.path.join(HERE, "hivemux-show")] + (["--client", client] if client else []) + [url],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def issue_url(title, body, labels):
+    q = {"title": title, "body": body}
+    if labels:
+        q["labels"] = labels
+    return f"https://github.com/{REPO}/issues/new?" + urllib.parse.urlencode(q, quote_via=urllib.parse.quote)
+
+
+def feedback(client):
+    body = tr("## 무엇을\n\n<!-- 좋았던 것, 불편한 것, 바라는 것, 무엇이든 -->\n\n## 환경\n",
+              "## What\n\n<!-- what you liked, what got in the way, what you wish for, anything -->\n\n## Environment\n")
+    open_url(issue_url("", body + environment() + "\n", "feedback"), client)
+
+
+def error_text():
+    """The last error, without your home folder; the end of it if long (a GitHub address holds some 8000 characters)
+    마지막 오류. 홈 폴더는 가리고, 길면 끝부분만 (GitHub 주소에 8000자쯤 들어간다)"""
+    t = hide_me(read(ERROR))
+    return t if len(t) <= 3000 else "…\n" + t[-3000:]
+
+
+def error_ui(client):
+    t = error_text()
+    if not t:
+        return
+    print()
+    print(wrap(tr("사이드바에 오류가 있었어요. 사이드바는 스스로 다시 떴습니다. GitHub 이슈로 보고하면 고치는 데 큰 도움이 "
+                  "됩니다. 보내기 전에 GitHub 화면에서 내용을 확인하고 고칠 수 있어요.",
+                  "The sidebar ran into an error (it started again on its own). Reporting it as a GitHub issue helps "
+                  "fix it; GitHub shows you the text to check and edit before anything is sent."), 2))
+    print()
+    lines = t.splitlines()
+    rows = max(3, shutil.get_terminal_size((60, 20)).lines - 12)
+    for line in lines[-rows:]:
+        print("  \x1b[2m" + line[:shutil.get_terminal_size((60, 20)).columns - 4] + "\x1b[0m")
+    print()
+    if subprocess.run([os.path.join(HERE, "hivemux-confirm"), tr("이슈로 보고", "Report it"), tr("닫기", "Close")]).returncode == 0:
+        last = next((l.strip() for l in reversed(lines) if l.strip()), "error")
+        body = tr("## 무엇을 하고 있었나요\n\n<!-- 알면 적어 주세요 -->\n\n## 오류\n", "## What were you doing\n\n<!-- if you know -->\n\n## Error\n")
+        open_url(issue_url("Sidebar error: " + last[:80], body + "```\n" + t + "\n```\n\n" +
+                           tr("## 환경\n", "## Environment\n") + environment() + "\n", "bug"), client)
+    try:
+        os.remove(ERROR)
+    except OSError:
+        pass
+
+
+def status():
+    on = lambda b: tr("켬", "on") if b else tr("끔", "off")
+    print(tr("하루 핑", "daily ping") + ": " + on(ping_on()) + (" (DO_NOT_TRACK)" if env_off() else ""))
+    print(tr("기능별 횟수", "feature counts") + ": " + (on(usage_on()) if os.path.exists(USAGE) else tr("아직 묻지 않음", "not asked yet")))
+    print(tr("안내", "notice") + ": " + (read(NOTICED) or tr("아직 안 보임", "not shown yet")))
+    print(tr("마지막으로 보낸 날", "last sent") + ": " + (read(DAY) or "-"))
+    n = counted() if os.path.exists(COUNTS) or os.path.exists(COUNTS + ".sending") else {}
+    if n:
+        print(tr("보낼 차례인 횟수", "counts waiting") + ": " + ", ".join(f"{k} {v}" for k, v in sorted(n.items())))
+    if not POSTHOG_KEY:
+        print(tr("(이 버전에는 보낼 곳이 정해져 있지 않아 아무것도 보내지 않습니다)", "(this version has nowhere to send to: nothing is sent)"))
+
+
+def main(a):
+    cmd = a[0] if a else ""
+    if cmd == "tick":
+        tick()
+    elif cmd == "status":
+        status()
+    elif cmd in ("ping", "usage") and a[1:2] in (["on"], ["off"]):
+        write(PING if cmd == "ping" else USAGE, a[1])
+        write(NOTICED, read(NOTICED) or datetime.date.today().isoformat())
+    elif cmd == "ask":
+        ask_cli()
+    elif cmd == "--ask":
+        popup(a[1] if len(a) > 1 else "", "--ask-ui", tr("사용 통계", "Usage stats"), 64, 18)
+    elif cmd == "--ask-ui":
+        ask_ui()
+    elif cmd == "feedback":
+        feedback(a[1] if len(a) > 1 else "")
+    elif cmd == "--error":
+        popup(a[1] if len(a) > 1 else "", "--error-ui", tr("사이드바 오류", "Sidebar error"), 80, 26)
+    elif cmd == "--error-ui":
+        error_ui(a[1] if len(a) > 1 else "")
+    else:
+        print(__doc__.split("\n\n")[1], file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

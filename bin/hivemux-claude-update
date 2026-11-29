@@ -20,14 +20,16 @@
 # it only offers to restart Claudes still on an older version.
 # 먼저 최신 버전(Homebrew 면 cask, 아니면 npm)을 보고, 업데이트 전에 묻는다. 이미 최신이면 예전 버전으로 도는
 # Claude 를 다시 시작할지만 묻는다.
-export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin"
+PATH="$(printf '%s' "$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin" | awk -v RS=: '$0 != "" && !s[$0]++ { printf "%s%s", n++ ? ":" : "", $0 }')"   # each folder once / 폴더마다 한 번씩
+export PATH
 TMUX_BIN="$(command -v tmux || echo /opt/homebrew/bin/tmux)"
 say() { local v="${HIVEMUX_LANG:-$("$TMUX_BIN" show -gqv @hivemux-lang 2>/dev/null)}"; if [[ "${v:-$LANG}" == ko* ]]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
 t() { "$TMUX_BIN" "$@" 2>/dev/null; }
 STATE_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/hivemux"
 LOG="$STATE_DIR/claude-update.log"
 mkdir -p "$STATE_DIR"
-log() { printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG"; }
+# past 1 MB the log is turned over, the last one kept as .1 (bin/hivemux_logs.py) / 1MB 를 넘으면 돌린다. 지난 것은 .1 로 하나만
+log() { [ "$(wc -c 2>/dev/null < "$LOG" || echo 0)" -gt 1048576 ] && mv -f "$LOG" "$LOG.1"; printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG"; }
 SHELLS='^-?(zsh|bash|fish|sh|dash|tcsh|ksh|login)$'
 
 real() { local p; p="$(command -v "$1")" && { readlink -f "$p" 2>/dev/null || echo "$p"; }; }

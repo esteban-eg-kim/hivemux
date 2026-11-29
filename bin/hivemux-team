@@ -52,6 +52,9 @@ the name the others message it by. After a reboot or an update hivemux resumes i
 `claude --resume` 만으로는 옵션이 빠지기 때문이다.
 """
 import json, os, re, shlex, shutil, subprocess, sys, time
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import hivemux_logs          # ledgers that move earlier years out (handoffs.log, states.log, files.log, honey.log)
+# 지난해를 옮기는 장부
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 TMUX = shutil.which("tmux") or "/opt/homebrew/bin/tmux"
@@ -2076,8 +2079,7 @@ def handoff(pane, to, summary):
     dest_pane = next((p["pane"] for p in panes(session) if dest and p["role"] == dest["id"]), "")
     text = " ".join(str(summary).split())[:160]
     now = int(time.time())
-    with open(os.path.join(team_dir(folder), "handoffs.log"), "a") as f:
-        f.write(f"{now}\t{role['id']}\t{dest['id'] if dest else to}\t{text}\n")
+    hivemux_logs.append(os.path.join(team_dir(folder), "handoffs.log"), f"{now}\t{role['id']}\t{dest['id'] if dest else to}\t{text}\n")
     to_name = label(dest) if dest else to
     tmux("set", "-t", f"={session}:", "@hivemux-handoff", f"{now}\t{label(role)}\t{to_name}\t{text}")
     old = [l for l in tmux("show", "-gqv", "@hivemux-letters").split("\n") if l.count("\t") == 5]
@@ -2089,7 +2091,7 @@ def handoffs(folder, team, n=30):
     """The last hand-offs of a project, newest first, with the roles' names / 프로젝트의 최근 넘김, 최신부터"""
     names = {r["id"]: label(r) for r in team["role"]}
     try:
-        lines = open(os.path.join(team_dir(folder), "handoffs.log"), encoding="utf-8").read().splitlines()[-n:]
+        lines = hivemux_logs.tail(os.path.join(team_dir(folder), "handoffs.log"), n)
     except OSError:
         return []
     out, session = [], ""
@@ -2163,7 +2165,7 @@ def kickoff(session, goal):
 def _log(folder, name, start, end, parts):
     out = []
     try:
-        for line in open(os.path.join(team_dir(folder), name), encoding="utf-8", errors="replace"):
+        for line in hivemux_logs.lines(os.path.join(team_dir(folder), name), start):
             p = line.rstrip("\n").split("\t", parts - 1)
             if len(p) == parts and p[0].isdigit() and start <= int(p[0]) < end:
                 out.append(p)
@@ -2335,7 +2337,7 @@ def report(session, date=None):
                 win[f"{session}/{n}"] = r["id"]
     ledger = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "hivemux", "honey.log")
     try:
-        for line in open(ledger, encoding="utf-8", errors="replace"):
+        for line in hivemux_logs.lines(ledger, start):
             p = line.split()
             bid = " ".join(p[1:-1]) if len(p) > 2 else p[-1]   # a bee's name may have spaces / 벌 이름에 빈칸이 있을 수 있다
             if len(p) >= 2 and p[0].isdigit() and start <= int(p[0]) < end and bid in win:
@@ -2379,13 +2381,9 @@ def first_day(folder):
     d = team_dir(folder)
     at = []
     for name in ("states.log", "handoffs.log"):
-        try:
-            with open(os.path.join(d, name), encoding="utf-8") as f:
-                head = f.readline().split("\t", 1)[0]
-            if head.isdigit():
-                at.append(int(head))
-        except OSError:
-            pass
+        t = hivemux_logs.first_epoch(os.path.join(d, name))     # earlier years moved out too / 옮긴 지난해까지
+        if t is not None:
+            at.append(t)
     if not at:
         try:
             st = os.stat(d)
