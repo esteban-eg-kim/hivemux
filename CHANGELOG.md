@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.96 — 2026-11-29
 
 - Dotfiles kept as symlinks by a dotfile manager (stow, yadm, chezmoi's symlink mode, home-manager…) stay symlinks
   ([#3](https://github.com/esteban-eg-kim/hivemux/issues/3)): `hivemux setup`, `hivemux terminal` and
