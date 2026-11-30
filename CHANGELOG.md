@@ -2,17 +2,19 @@
 
 ## Unreleased
 
-- Sidebar: a Claude whose turn is over with only background shells left is no longer shown as working. Its card
-  says "on a shell" with ◌ (the window list too, instead of the spinner), and under it the shell and whether it
-  still works: "running" while its processes used the CPU in the last 5 minutes, "quiet 2h05" when not. Quiet for
-  30 minutes, Claude counts as done, and the card keeps a "shell left" line. What is a server or a wait is no longer
-  guessed from the command's name (a `node serve-build.mjs` server kept a pane "working" for hours, and so did a
-  wait loop that never ended); every background shell counts, and what it does is measured. The head of the sidebar
-  and each project count these apart (◌). When a pane goes to done this way, its notification says why: "done ·
-  shell quiet for 30 min · <the shell>".
+- Sidebar: a Claude whose turn is over with only background shells left is no longer shown as working. Its card says
+  "on a shell" with ◌ (the window list too, instead of the spinner), and under it the shell and whether it still
+  works: "shell running" while its processes used the CPU in the last 5 minutes, "shell quiet 2h05" when not. Quiet
+  for 30 minutes, Claude counts as done, and the card keeps a "shell left" line. What is a server or a wait is no
+  longer guessed from the command's name (a `node serve-build.mjs` server kept a pane "working" for hours, and so did
+  a wait loop that never ended); every background shell counts, and what it does is measured. The head of the sidebar
+  and each project count these apart (◌). When a pane goes to done this way, its notification says why: "done · shell
+  quiet for 30 min · <the shell>".
 - Bee office and team report: a Claude waiting only on background shells is no longer counted as working. Its bee
   rests (not overtime when you clock out), the team page shows "on a shell", and the team report counts that time
   apart from work.
+- Claude Code: the hivemux line above the prompt has a blank row over it, apart from the line Claude Code ends a
+  turn with.
 
 ## 0.1.96 — 2026-11-29
 

@@ -155,8 +155,10 @@ export const register: Register = on => {
       v === undefined ? null : (
         <Text color={v >= 90 ? 'red' : v >= 70 ? 'yellow' : undefined} dimColor={v < 70}>{` · ${label} ${Math.round(v)}%`}</Text>
       )
+    // a row above it: right under the line Claude Code ends a turn with, it looked stuck to it (the band has room
+    // below already) / 위에 한 줄: Claude Code 가 턴 끝에 쓰는 줄 바로 밑에 붙어 보였다 (아래는 이미 띄어져 있다)
     return (
-      <Box>
+      <Box marginTop={1}>
         <Text color="yellow">hivemux</Text>
         {p?.role ? <Text>{` · ${p.role}`}</Text> : null}
         <Text dimColor>{` · ${ko ? '컨텍스트' : 'context'} ${k(r.tokens)}/${k(r.window)} (${pct}%)`}</Text>

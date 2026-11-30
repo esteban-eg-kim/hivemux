@@ -939,8 +939,8 @@ def render(items, current, w, h, cur_sess="", sessions=(), homes=()):
                 lns.append(S().put(guide, guide_c).put("   " + state_line(dict(p, **{"@claude_offwork": ""}), st), C["wait"], bg,
                                                           limit=cw - 1).fill(cw, bg))
             elif st == "shell":
-                # what it waits on and how that does: running, or quiet for how long / 무엇을 기다리고 그것이 어떤지
-                lns.append(S().put(guide, guide_c).put("   " + bg_text(p, now), C["shell"], bg, limit=cw - 1).fill(cw, bg))
+                # what it waits on and how that does: "shell running", or quiet for how long / 무엇을 기다리고 그것이 어떤지
+                lns.append(S().put(guide, guide_c).put("   " + bg_text(p, now, tr("셸", "shell")), C["shell"], bg, limit=cw - 1).fill(cw, bg))
             elif st == "done" and not old and p.get("@claude_bg_cpu"):
                 lns.append(S().put(guide, guide_c).put("   " + left_text(p), C["text3"], bg, limit=cw - 1).fill(cw, bg))
             for x in lns:
@@ -1566,7 +1566,7 @@ def clear_interrupted(items, runs, now):
 # Claude 의 턴이 끝날 때 남은 배경 셸 (빌드, 데이터 수집, 기다리는 반복, 개발 서버): 끝나면 Claude 가 알림을 받지만,
 # 무엇인지는 이름으로 알 수 없다 ("serve-build.mjs" 는 서버이고, 테스트 실행은 제 서버를 띄운다). 그래서 카드는
 # 작업 중과 따로 "셸 기다림" 이라고 그 셸과 함께 적고, 그 프로세스들이 CPU 를 쓰는지 본다: 최근 BG_QUIET 초 안에
-# 썼으면 도는 중, 아니면 조용함 (얼마나). BG_REST 동안 조용하면 Claude 는 끝난 것으로 친다 (쉰다, 셸은 카드에 남는다):
+# 썼으면 실행 중, 아니면 조용함 (얼마나). BG_REST 동안 조용하면 Claude 는 끝난 것으로 친다 (쉰다, 셸은 카드에 남는다):
 # 개발 서버나 끝나지 않는 기다림이 더는 작업으로 보이지 않는다. @claude_bg_cpu "<CPU 초>|<잰 때>|<마지막 바쁨>|<쉼>"
 # 을 칸에 두어 사이드바마다 같게 잰다
 BG_QUIET, BG_REST = 300, 1800
@@ -1670,17 +1670,21 @@ def bg_only(p):
     return p.get("@claude_state") == "run" and not agents and shells > 0
 
 
-def bg_text(p, now):
+def bg_text(p, now, head=""):
     """How the shell does and what it is, for its card (how first: a narrow card cuts the end): "running · npm run
-    build", "quiet 3h05 · until grep …" / 카드에 적을 셸의 모습과 그 셸 (모습 먼저: 좁은 카드는 끝을 자른다):
-    "도는 중 · npm run build", "조용함 3h05 · until grep …" """
+    build", "quiet 3h05 · until grep …"; head before it ("shell running · …": what it is about, plain without it,
+    "running" read as Claude's work) / 카드에 적을 셸의 모습과 그 셸 (모습 먼저: 좁은 카드는 끝을 자른다):
+    "실행 중 · npm run build", "조용함 3h05 · until grep …". 앞에 head ("셸 실행 중 · …": 무엇의 모습인지. 없으면
+    "실행 중" 이 Claude 의 일로 읽혔다)"""
     f = p.get("@claude_bg_cpu", "").split("|")
     what = " ".join(p.get("@claude_bg_what", "").split())
     if len(f) < 3 or not f[2].isdigit():
-        return what
-    q = now - int(f[2])
-    how = tr("도는 중", "running") if q < BG_QUIET else tr("조용함 ", "quiet ") + age(f[2], now)
-    return f"{how} · {what}" if what else how
+        how = head      # not measured yet / 아직 재지 않음
+    else:
+        q = now - int(f[2])
+        how = tr("실행 중", "running") if q < BG_QUIET else tr("조용함 ", "quiet ") + age(f[2], now)
+        how = f"{head} {how}" if head else how
+    return f"{how} · {what}" if how and what else how or what
 
 
 def track_bg_shells(items, runs, now):
