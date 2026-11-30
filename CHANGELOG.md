@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.98 — 2026-11-30
 
 - Sidebar: with two columns or more, projects no longer jump from column to column. The column a project goes in was
   chosen by its height, and that changed with the lines that come and go ("shell running", a question, "shell left",
