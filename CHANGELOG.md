@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- API terminal: an answer that only quoted "Credit balance is too low" showed the red "Credit used up" warning, as if
+  the key had run out. It now shows only when the API says so.
 - Window names: a window with no name of its own now shows "claude" while Claude runs in it, like the others. The API
   terminal showed "python3.12" (it is a python program), and scrolling showed "[tmux]". When Claude ends and the shell
   is back, the name follows the shell again.

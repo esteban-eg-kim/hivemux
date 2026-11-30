@@ -1868,10 +1868,13 @@ async def run(argv):
                         st["shown"].append(b.text.strip())
                     elif isinstance(b, ToolUseBlock):
                         tx.tool_use(b.id, b.name, b.input)
-                # the key's credit gone: it does not move by itself, the user picks another account
-                # 키의 크레딧이 떨어짐: 스스로 옮기지 않는다. 사용자가 다른 계정을 고른다
+                # the key's credit gone: it does not move by itself, the user picks another account. Only on an
+                # error message: an answer that only quotes "Credit balance is too low" showed the warning too
+                # 키의 크레딧이 떨어짐: 스스로 옮기지 않는다. 사용자가 다른 계정을 고른다. 오류 메시지일 때만:
+                # "Credit balance is too low" 를 인용하기만 한 답에도 알림이 떴다
                 said = " ".join(b.text for b in m.content if isinstance(b, TextBlock))
-                if getattr(m, "error", None) == "billing_error" or "credit balance is too low" in said.lower():
+                err = getattr(m, "error", None)
+                if err == "billing_error" or (err and "credit balance is too low" in said.lower()):
                     tx.system(tr(f"크레딧 소진 ({key or 'API 키'}): 계정을 바꾸세요. 이 프로젝트의 계정을 바꾸면 그 계정으로 옮겨 이어 갑니다.",
                                  f"Credit used up ({key or 'API key'}): change the account. Set this project to another "
                                  "account and it moves there and goes on."), RED)
