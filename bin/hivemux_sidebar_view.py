@@ -857,6 +857,7 @@ def render(items, current, w, h, cur_sess="", sessions=(), homes=()):
             guide_c, cur_c = mix(C["text3"], hue, .55), mix(tile, C["text"], .22)
         S = lambda bg=tile: Line(cw, bg)
         rows, cards, spots = [], {}, []
+        passing = 0                     # rows that come and go (see build) / 생겼다 없어지는 줄 (build 참고)
         # a team's roles first (the lead first, then the flow) / 팀 역할 먼저 (리드 먼저, 그다음 흐름)
         rank = lambda p: int(p.get("@hivemux-roleorder")) if str(p.get("@hivemux-roleorder", "")).isdigit() else 99
         members = sorted(members, key=lambda m: (0, rank(m[1])) if m[1].get("@hivemux-rolename") else (1, 0))
@@ -943,6 +944,7 @@ def render(items, current, w, h, cur_sess="", sessions=(), homes=()):
                 lns.append(S().put(guide, guide_c).put("   " + bg_text(p, now, tr("셸", "shell")), C["shell"], bg, limit=cw - 1).fill(cw, bg))
             elif st == "done" and not old and p.get("@claude_bg_cpu"):
                 lns.append(S().put(guide, guide_c).put("   " + left_text(p), C["text3"], bg, limit=cw - 1).fill(cw, bg))
+            passing += len(lns) - 1
             for x in lns:
                 if drag_src:
                     x.tint(fg=C["text3"])
@@ -959,18 +961,27 @@ def render(items, current, w, h, cur_sess="", sessions=(), homes=()):
                     r = S().put(guide, guide_c).put(" \uf0e0 ", C["text2"]).put(f"{ho[1]} → {ho[2]}", C["text3"], limit=cw - width(t) - 2)
                     # a row of the line above it, apart from the roles / 위에 세로 줄만 있는 한 줄: 역할들과 떨어지게
                     rows += [S().put(guide, guide_c).fill(cw), r.fill(cw - 1 - width(t)).put(t, C["text3"]).fill(cw)]
+                    passing += 2
         rows.append(S(C["bg"]).put("▀" * cw, tile))
-        return rows, cards, spots, []
+        return rows, cards, spots, [], passing
 
     def build():
         """Lay the boxes out; returns (lines, {row: [(x0, x1, pane)]}, {row: [(x0, x1, session)]}, spinners (see SPOTS))
         상자를 배치한다. 돌려주는 값: (줄들, {줄: [(x0, x1, 칸)]}, {줄: [(x0, x1, 세션)]}, 스피너 자리 (SPOTS 참고))"""
         cols = [[] for _ in range(ncol)]            # per column: [(rows, cards, sess)] / 열마다
         hts = [0] * ncol
+        # Which column a project goes in is chosen by its rows that stay (its name and a row per Claude), not by the
+        # ones that come and go (a shell it waits on, a question, a shell left, a team's hand-off): those changed
+        # the shortest column, and the projects after it jumped from column to column as a Claude went from work to
+        # a shell and back / 프로젝트가 들어갈 열은 남는 줄 (이름과 Claude 마다 한 줄) 로 고른다. 생겼다 없어지는 줄
+        # (기다리는 셸, 질문, 남은 셸, 팀의 넘김) 로 고르면 가장 짧은 열이 바뀌어, Claude 가 일과 셸을 오갈 때마다 그
+        # 뒤 프로젝트들이 열을 오갔다
+        fixed = [0] * ncol
         sp, gl = [], []
         for sess, members in groups:
-            rows, cards, spots, glows = box(sess, members)
-            k = hts.index(min(hts))
+            rows, cards, spots, glows, passing = box(sess, members)
+            k = fixed.index(min(fixed))
+            fixed[k] += len(rows) - passing
             gap = 0                                 # the tiles' own half rows keep them apart / 판의 반 줄이 사이를 띄운다
             cols[k].append((rows, cards, sess, hts[k] + gap))
             sp.extend((hts[k] + gap + j, 1 + k * (cw + COL_GAP) + x, *look) for j, x, *look in spots)

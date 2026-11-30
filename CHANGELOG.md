@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Sidebar: with two columns or more, projects no longer jump from column to column. The column a project goes in was
+  chosen by its height, and that changed with the lines that come and go ("shell running", a question, "shell left",
+  a team's hand-off): as a Claude went from work to a shell and back, the projects after it moved. Now only its name
+  and a row per Claude count, so they move when a Claude or a project comes or goes.
 - API terminal: an idle one no longer uses the CPU. It drew its prompt 8 times a second whether anything changed
   or not, 2-3% of a core each (with 38 open, about a whole core); now only while Claude works (the spinner) or
   when what it shows changes.
