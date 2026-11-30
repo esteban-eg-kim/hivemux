@@ -36,7 +36,9 @@ while true; do
   print
   # input line goes last (the line editor clears everything below the cursor)
   # 입력 줄은 맨 아래 (편집기가 커서 아래를 지우기 때문)
-  vared -p "  $(c $ACC)$(b)›$(r) " name 2>/dev/null || exit 0
+  # the colour codes inside %{ %}, else zle counts them as letters (see bin/hivemux-rename-ui)
+  # 색 코드는 %{ %} 안에. 아니면 zle 가 글자로 센다 (bin/hivemux-rename-ui 참고)
+  vared -p "  %{$(c $ACC)$(b)%}›%{$(r)%} " name 2>/dev/null || exit 0
   name="${name## }"; name="${name%% }"
   [ -n "$name" ] && [ "$name" != "$sess" ] || exit 0
   "$HM_BIN/hivemux-rename-project" apply "$sess" "$name"

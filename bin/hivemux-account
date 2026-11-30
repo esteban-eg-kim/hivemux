@@ -55,7 +55,7 @@ os.environ["PATH"] = ":".join(dict.fromkeys([d for d in os.environ.get("PATH", "
 # 언어 (tr) 와, 계정 팝업의 색과 그리기: 다른 팝업과 함께 쓴다
 # (before the import: the shared module looks tmux up on PATH / import 앞: 공통 모듈이 PATH 에서 tmux 를 찾는다)
 import hivemux_logs
-from hivemux_popup import tr, TEXT, T2, T3, ACC, OK, BAD, SEL_BG, BG, RST, BOLD, fg, bg, width, frame, read_keys
+from hivemux_popup import tr, TEXT, T2, T3, ACC, OK, BAD, SEL_BG, BG, RST, BOLD, fg, bg, width, cut_left, frame, read_keys
 TMUX = shutil.which("tmux") or "/opt/homebrew/bin/tmux"
 DATA = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "hivemux")
 ACCOUNTS = os.path.join(DATA, "accounts")
@@ -1032,7 +1032,9 @@ def draw(out, rows, sel, here, session, proj, typing, asking, msg, cols, lines, 
         buf.append(f"\r\n  {fg(T2)}{tr(f'{name} 의 API 키 (sk-ant-…, 붙여 넣기)', f'API key for {name} (sk-ant-…, paste)')}:\r\n"
                    f"  {fg(TEXT)}{shown}█  {fg(T3)}{tr(f'{len(k)}자', f'{len(k)} chars')}\r\n")
     elif typing is not None:
-        buf.append(f"\r\n  {fg(T2)}{tr('계정 이름 (영문, 숫자, . _ -)', 'Account name (letters, digits, . _ -)')}: {fg(TEXT)}{typing}█\r\n")
+        # what is typed: its end when longer than the row / 친 것: 줄보다 길면 끝부분
+        lb = tr('계정 이름 (영문, 숫자, . _ -)', 'Account name (letters, digits, . _ -)')
+        buf.append(f"\r\n  {fg(T2)}{lb}: {fg(TEXT)}{cut_left(typing, cols - width(lb) - 7)}█\r\n")
     buf.append(f"\x1b[{lines - 1};1H{fg((44, 48, 57))}  " + "─" * (cols - 4) + "\r\n")
     if msg:
         hint = msg
@@ -1160,7 +1162,7 @@ def ui(session):
                         keying = (name, "")
                         continue
                     termios.tcsetattr(fd, termios.TCSADRAIN, old)
-                    out.write(RST + "\x1b[H\x1b[2J\x1b[?25h")
+                    out.write(RST + "\x1b[H\x1b[2J\x1b[?25h\x1b[?7h")
                     out.flush()
                     if login(name):
                         msg = f"{fg(OK)}{tr(f'{name} 계정을 추가했습니다. Enter 를 누르면 사용합니다.', f'Added {name}. Press Enter to use it.')}"
@@ -1204,7 +1206,7 @@ def ui(session):
                     continue
                 if key != "all" and not who(key):      # not logged in yet: log in first / 아직 로그인 전: 먼저 로그인
                     termios.tcsetattr(fd, termios.TCSADRAIN, old)
-                    out.write(RST + "\x1b[H\x1b[2J\x1b[?25h")
+                    out.write(RST + "\x1b[H\x1b[2J\x1b[?25h\x1b[?7h")
                     out.flush()
                     if not login(key):
                         msg = f"{fg(BAD)}{tr('로그인하지 못했습니다.', 'Login did not finish.')}"
@@ -1218,7 +1220,7 @@ def ui(session):
                 switched(out, use(key, session), lines)
                 return
     finally:
-        out.write(RST + "\x1b[2J\x1b[?25h")
+        out.write(RST + "\x1b[2J\x1b[?25h\x1b[?7h")
         out.flush()
         termios.tcsetattr(fd, termios.TCSADRAIN, old)
 

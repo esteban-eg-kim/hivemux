@@ -327,9 +327,13 @@ def main():
             if sel >= top + list_h:
                 top = sel - list_h + 1
             buf = ["\x1b[H\x1b[2J", bg(BG)]
-            head = f"  {fg(T3)}{tr('찾기', 'filter')} {fg(TEXT)}{BOLD}{q}{RST}{bg(BG)}{fg(ACC)}▏{RST}{bg(BG)}"
             cnt = tr(f"{len(shown)}개", f"{len(shown)}")
-            buf.append(head + " " * max(1, cols - width(f"  {tr('찾기', 'filter')} {q}▏") - width(cnt) - 2) + fg(T3) + cnt + "  \r\n")
+            # what is typed: its end when longer than the row, the count kept (it ran over into the next row)
+            # 친 것: 줄보다 길면 끝부분, 개수는 남긴다 (다음 줄로 넘쳤다)
+            lb = tr('찾기', 'filter')
+            qs = cut_left(q, cols - width(lb) - width(cnt) - 8)
+            head = f"  {fg(T3)}{lb} {fg(TEXT)}{BOLD}{qs}{RST}{bg(BG)}{fg(ACC)}▏{RST}{bg(BG)}"
+            buf.append(head + " " * max(1, cols - width(f"  {lb} {qs}▏") - width(cnt) - 2) + fg(T3) + cnt + "  \r\n")
             buf.append(fg((44, 48, 57)) + "  " + "─" * (cols - 4) + "  \r\n")
             if not shown:
                 buf.append(f"  {fg(T2)}" + (tr("이 칸의 최근 출력에 열 수 있는 경로나 링크가 없습니다", "No openable paths or links in this pane's recent output") if not q else tr("맞는 경로가 없습니다", "No matching paths")) + "\r\n")

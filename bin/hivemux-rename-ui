@@ -36,7 +36,11 @@ KEYTIMEOUT=1
 bindkey -e
 bindkey '\e' send-break
 name="$cur"
-if vared -p "  $(c $ACC)$(b)›$(r) " name 2>/dev/null; then
+# the colour codes go inside %{ %}: counted as letters, they made zle take the prompt for some 30 columns, think the
+# line wrapped, and as the name was erased draw it a row up, the cursor left above the box's last line
+# 색 코드는 %{ %} 안에: 글자로 세면 zle 가 프롬프트를 30칸쯤으로 보고 줄이 넘친 줄 알아, 이름을 지울 때 한 줄 위에
+# 그렸고 커서가 위쪽 빈 줄에 남았다
+if vared -p "  %{$(c $ACC)$(b)%}›%{$(r)%} " name 2>/dev/null; then
   name="${name## }"; name="${name%% }"
   [ -n "$name" ] && [ "$name" != "$cur" ] || exit 0
   "$TMUX_BIN" set -g "@hivemux-name-input-$num" "$name"

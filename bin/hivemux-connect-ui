@@ -10,7 +10,7 @@ Hosts are the ones remembered by `hivemux connect --add` ($XDG_DATA_HOME/hivemux
 """
 import os, re, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from hivemux_popup import (tmux, tr, TEXT, T2, T3, ACC, OK, BAD, WARN, SEL_BG, BG, RULE, RST, BOLD, fg, bg, width, cut, frame, Screen)  # what the popups share / 팝업이 함께 쓰는 것
+from hivemux_popup import (tmux, tr, TEXT, T2, T3, ACC, OK, BAD, WARN, SEL_BG, BG, RULE, RST, BOLD, fg, bg, width, cut, cut_left, frame, Screen)  # what the popups share / 팝업이 함께 쓰는 것
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 CONNECT = os.path.join(HERE, "hivemux-connect")
@@ -69,7 +69,9 @@ def main():
                     if note:
                         buf.append(f"\x1b[{y};{cols - width(note) - 1}H{fg(T3)}{note}")
             if adding:
-                buf.append(f"\x1b[{rows - 3};1H  {fg(OK)}{tr('호스트', 'Host')} {fg(TEXT)}{BOLD}{name}{RST}{bg(BG)}{fg(ACC)}▏")
+                # its end when longer than the row (it ran over into the next row) / 줄보다 길면 끝부분 (다음 줄로 넘쳤다)
+                lb = tr('호스트', 'Host')
+                buf.append(f"\x1b[{rows - 3};1H  {fg(OK)}{lb} {fg(TEXT)}{BOLD}{cut_left(name, cols - width(lb) - 6)}{RST}{bg(BG)}{fg(ACC)}▏")
             elif msg[0]:
                 buf.append(f"\x1b[{rows - 3};1H  {fg(msg[1])}{cut(msg[0], cols - 4)}")
             else:
@@ -133,7 +135,7 @@ def main():
                         subprocess.run([CONNECT, "--window", items[sel][0], client], stdin=subprocess.DEVNULL, capture_output=True)
                         return
                 elif act == "add" and name:
-                    out.write(f"\x1b[{rows - 3};1H{bg(BG)}\x1b[2K  {fg(T2)}{tr('확인 중', 'Checking')} {name} …")
+                    out.write(f"\x1b[{rows - 3};1H{bg(BG)}\x1b[2K  {fg(T2)}{tr('확인 중', 'Checking')} {cut(name, cols - 16)} …")
                     out.flush()
                     add = [CONNECT, "--add", name] + (["--mosh"] if how == "mosh" else [])
                     r = subprocess.run(add, stdin=subprocess.DEVNULL, capture_output=True, text=True)
@@ -146,7 +148,7 @@ def main():
                         ok = subprocess.run([CONNECT, "--setup", name]).returncode == 0
                         scr.resume()
                         out.write(bg(BG) + "\x1b[2J")
-                        out.write(f"\x1b[{rows - 3};1H  {fg(T2)}{tr('확인 중', 'Checking')} {name} …")
+                        out.write(f"\x1b[{rows - 3};1H  {fg(T2)}{tr('확인 중', 'Checking')} {cut(name, cols - 16)} …")
                         out.flush()
                         if ok:
                             r = subprocess.run(add, stdin=subprocess.DEVNULL, capture_output=True, text=True)

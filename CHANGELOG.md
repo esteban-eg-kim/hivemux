@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Rename task, rename project, new Claude: erasing the name with Backspace no longer moves the cursor up out of the
+  input line. The colour of the › before it was counted as 30 letters, so the line editor thought the line wrapped.
+- Popups in a narrow window: a row longer than the popup no longer runs over into the next one. What you type (the
+  filter and new folder name in New project, the filter in Open, the host in Connect, the account name in Accounts)
+  shows its end when it does not fit, and the keys at the foot are cut at the edge: on the last row they pushed the
+  whole popup up a row every time it was drawn.
+
 ## 0.1.98 — 2026-11-30
 
 - Sidebar: with two columns or more, projects no longer jump from column to column. The column a project goes in was

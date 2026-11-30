@@ -104,7 +104,12 @@ def frame(s, back=None):
     화면 s (ESC[H 에서 시작하고 ESC[2J 로 지울 수 있다) 를 앞의 것 위에 덮어 쓰는 것으로. back: 지울 때의 바탕색,
     따로 말하지 않으면 팝업의 것 (BG)"""
     b = bg(BG) if back is None else back
-    out, row, seen = ["\x1b[?2026h\x1b[?25l"], 1, set()
+    # no wrapping (ESC[?7l, on again when the popup gives the terminal back, Screen._off): a row longer than the
+    # popup (keys at the foot, what is typed, in a narrow window) ran over into the next one, and on the last row
+    # pushed the whole screen up a row each frame / 줄바꿈 없음 (ESC[?7l. 팝업이 터미널을 돌려줄 때 다시 켠다,
+    # Screen._off): 팝업보다 긴 줄 (좁은 창에서 아래 키 안내, 친 글자) 이 다음 줄로 넘쳤고, 마지막 줄에서는 그릴
+    # 때마다 화면 전체를 한 줄씩 밀어 올렸다
+    out, row, seen = ["\x1b[?2026h\x1b[?25l\x1b[?7l"], 1, set()
 
     def first(r):
         # a row is cleared whole the first time this frame reaches it, before anything is written on it: a row can
@@ -187,11 +192,11 @@ class Screen:
 
     def _on(self):
         tty.setraw(self.fd)
-        self.out.write("\x1b[?25l" + ("\x1b[?1000h\x1b[?1006h" if self.mouse else ""))
+        self.out.write("\x1b[?25l\x1b[?7l" + ("\x1b[?1000h\x1b[?1006h" if self.mouse else ""))
         self.out.flush()
 
     def _off(self, home=""):
-        self.out.write(("\x1b[?1000l\x1b[?1006l" if self.mouse else "") + "\x1b[?2026l\x1b[?25h" + RST + home + "\x1b[2J")
+        self.out.write(("\x1b[?1000l\x1b[?1006l" if self.mouse else "") + "\x1b[?2026l\x1b[?25h\x1b[?7h" + RST + home + "\x1b[2J")
         self.out.flush()
         termios.tcsetattr(self.fd, termios.TCSADRAIN, self.old)
 
