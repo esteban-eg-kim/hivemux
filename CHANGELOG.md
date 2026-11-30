@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.99 — 2026-11-30
 
 - Bee office: a food truck on the plaza, across from the management office. It opens while the office works: a cook
   stands at the hatch and resting bees queue to buy something. A bee orders off the menu, the cook hands it over, and
