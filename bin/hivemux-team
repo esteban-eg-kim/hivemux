@@ -1536,6 +1536,16 @@ def type_in(pane, text):
                                            stdin=subprocess.DEVNULL, capture_output=True).returncode == 0:
         return
     tmux("send-keys", "-t", pane, "-l", text)
+    # Claude Code takes a long burst as a paste: an Enter right behind it went in as a new line, and the fresh start
+    # after a diet stayed in the prompt unsent. Enter after a pause; still there, once more
+    # Claude Code 는 한꺼번에 들어온 긴 글을 붙여넣기로 받는다: 바로 뒤의 Enter 가 줄바꿈으로 들어가, 다이어트 뒤 새로
+    # 시작하는 글이 보내지지 않고 입력창에 남았다. 잠깐 쉬고 Enter, 그래도 남았으면 한 번 더
+    time.sleep(min(2.0, 0.4 + len(text) / 1500))
+    tmux("send-keys", "-t", pane, "Enter")
+    for _ in range(8):
+        time.sleep(0.5)
+        if prompt_free(pane):
+            return
     tmux("send-keys", "-t", pane, "Enter")
 
 

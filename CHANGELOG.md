@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- API terminal: an idle one no longer uses the CPU. It drew its prompt 8 times a second whether anything changed
+  or not, 2-3% of a core each (with 38 open, about a whole core); now only while Claude works (the spinner) or
+  when what it shows changes.
+- Teams: the fresh start after a diet's /clear could stay in the prompt unsent (the Enter typed right behind the
+  long text went in as a new line). Enter now comes after a pause, and once more if the text is still there.
+
 ## 0.1.97 — 2026-11-30
 
 - Sidebar: a Claude whose turn is over with only background shells left is no longer shown as working. Its card says

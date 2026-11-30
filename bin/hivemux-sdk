@@ -1738,7 +1738,11 @@ async def run(argv):
         return ANSI("\n".join(rows + [top]) + "\n" + mark)
 
     # erased when sent: the line is printed once above, on the grey band / 보내면 지운다: 그 줄은 위에 회색 띠로 한 번 찍는다
-    session = PromptSession(multiline=True, key_bindings=keys, bottom_toolbar=toolbar, refresh_interval=0.12,
+    # no refresh_interval: drawing the prompt 8 times a second took 2-3% of a core in every API terminal, also idle
+    # (38 of them, a core); repaint() draws it again only when it shows something new
+    # refresh_interval 없음: 1초에 8번 그리느라 API 터미널마다 쉬는 동안에도 코어의 2~3% 를 썼다 (38개면 코어 하나).
+    # repaint() 가 보이는 것이 바뀔 때만 다시 그린다
+    session = PromptSession(multiline=True, key_bindings=keys, bottom_toolbar=toolbar,
                             erase_when_done=True,
                             # the mode's row is plain text under the rule, not a filled bar / 모드 줄은 선 아래 글자다. 칠한 막대가 아니다
                             style=Style.from_dict({"bottom-toolbar": "noreverse"}),
@@ -1746,6 +1750,31 @@ async def run(argv):
                             placeholder=lambda: ANSI("\x1b[2m" + fit(tr("API (Agent SDK) 로 이어 가는 중 · 구독을 다시 쓸 수 있으면 Claude Code 로 돌아갑니다",
                                                                          "Going on through the API (Agent SDK) · back to Claude Code when the subscription can be used"), cols() - 4) + RST),
                             prompt_continuation=lambda width, n, soft: "  ")
+
+    async def repaint():
+        """While Claude works, the spinner turns: draw 8 times a second. Idle, look twice a second at what the rows
+        around the prompt would show (a flash running out, the cost, the mode, a message arriving) and draw only when
+        it changed. Keys draw by themselves
+        Claude 가 일하는 동안은 스피너가 돈다: 1초에 8번. 쉴 때는 1초에 두 번 입력창 둘레 줄이 보일 것을 보고 (알림이
+        끝남, 비용, 모드, 메시지 도착) 바뀌었을 때만 그린다. 키를 누르면 저절로 그린다"""
+        seen = None
+        while True:
+            await anyio.sleep(0.12 if st["busy"] else 0.5)
+            app = session.app
+            if not app.is_running:
+                seen = None
+                continue
+            if st["busy"]:
+                seen = None
+                app.invalidate()
+                continue
+            try:
+                now = (cols(), toolbar().value, message().value)
+            except Exception:
+                now = None
+            if now != seen:
+                seen = now
+                app.invalidate()
 
     def with_intro(text):
         if st["first"]:
@@ -2100,6 +2129,7 @@ async def run(argv):
                 async with anyio.create_task_group() as tg:
                     tg.start_soon(reader, client)
                     tg.start_soon(watch_back)
+                    tg.start_soon(repaint)
                     if st["next"]:
                         text, st["next"] = st["next"], None
                         await send(client, text)
