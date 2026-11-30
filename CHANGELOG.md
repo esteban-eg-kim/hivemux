@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.97 — 2026-11-30
 
 - Sidebar: a Claude whose turn is over with only background shells left is no longer shown as working. Its card says
   "on a shell" with ◌ (the window list too, instead of the spinner), and under it the shell and whether it still
