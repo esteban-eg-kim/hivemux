@@ -147,6 +147,36 @@ const BEE = (() => {
       back: arm('M34 61 Q30 69 31 76', p, [31, 77]),
       front: arm('M53 61 Q66 62 70 52', p, [70, 51]),
     })),
+    // at the food truck's hatch, ordering: a hand on the counter / 푸드 트럭 판매창에서 주문: 손을 판매대에
+    order: p => svg(bee(p, {
+      mouth: 'grin',
+      back: arm('M34 61 Q30 69 31 76', p, [31, 77]),
+      front: arm('M53 61 Q65 63 75 60', p, [76, 60]),
+    })),
+    // eating what it bought at the truck, held up to the mouth / 트럭에서 산 것을 입에 대고 먹는다
+    ...Object.fromEntries(Object.entries({
+      cake: `<circle cx="67" cy="46" r="7.5" fill="#c98a3a" ${st(2)}/><path d="M58 49 h18 l-2 9 h-14 z" fill="#fff" ${st(2)}/>`,
+      cup: `<path d="M68 45 l4 -10" ${st(1.8)}/><path d="M60 45 h13 l-1.5 13 h-10 z" fill="#fff" ${st(2)}/><ellipse cx="66.5" cy="45" rx="6.5" ry="2.2" fill="#d8452b" ${st(1.6)}/>`,
+      dog: `<rect x="55" y="45" width="25" height="9" rx="4.5" fill="#d9a05b" ${st(2)}/><rect x="53" y="42.5" width="29" height="5" rx="2.5" fill="#b5442a" ${st(1.6)}/>` +
+        `<path d="M57 44.5 q2 -2 4 0 t4 0 t4 0 t4 0 t4 0" fill="none" stroke="#ffd34d" stroke-width="1.6"/>`,
+      skewer: `<path d="M63 60 L71 27" ${st(2)}/><path d="M61 52 l12 -3 l-11 -4 l12 -3 l-11 -4 l12 -3" fill="none" stroke="${O}" stroke-width="7" stroke-linejoin="round"/>` +
+        `<path d="M61 52 l12 -3 l-11 -4 l12 -3 l-11 -4 l12 -3" fill="none" stroke="#d9b27a" stroke-width="4" stroke-linejoin="round"/>`,
+      pretzel: `<circle cx="67" cy="46" r="7.5" fill="none" stroke="${O}" stroke-width="7"/><path d="M62 51 L72 41 M72 51 L62 41" stroke="${O}" stroke-width="6" stroke-linecap="round"/>` +
+        `<circle cx="67" cy="46" r="7.5" fill="none" stroke="#9a5a22" stroke-width="4"/><path d="M62 51 L72 41 M72 51 L62 41" stroke="#9a5a22" stroke-width="3" stroke-linecap="round"/>`,
+      drink: `<path d="M68 45 l3 -10" stroke="#d9534f" stroke-width="2.4" stroke-linecap="round"/><path d="M61 45 h11 l-1.5 13 h-8 z" fill="#f7d54a" ${st(2)}/>`,
+      // the late-night menu / 야식 차림표
+      noodles: `<path d="M66 44 l9 -12 M69 45 l9 -11" ${st(1.8)}/><path d="M59 45 h15 l-2 13 h-11 z" fill="#fff" ${st(2)}/><path d="M60 49 h13" stroke="#d8452b" stroke-width="3"/>` +
+        `<path d="M63 40 q-2 -3 0 -6 M68 40 q-2 -3 0 -6" fill="none" ${st(1.6)} opacity=".55"/>`,
+      chicken: `<path d="M63 60 L71 27" ${st(2)}/>` + [0, 1, 2].map(k => `<rect x="${61.5 + k * 1.9}" y="${48 - k * 7.5}" width="10" height="7" rx="2.5" fill="#a4471f" ${st(1.8)}/>`).join(''),
+      potato: `<ellipse cx="67" cy="45" rx="6.5" ry="10" fill="#7a3550" ${st(2)}/><ellipse cx="67" cy="38" rx="5" ry="3" fill="#f2b33d" ${st(1.4)}/><path d="M59 48 h16 l-2 10 h-12 z" fill="#fff" ${st(2)}/>`,
+      tea: `<path d="M61 45 h11 l-1.5 13 h-8 z" fill="#fff" ${st(2)}/><rect x="60" y="42" width="13" height="4" rx="1.5" fill="#f2efe8" ${st(1.6)}/><path d="M61.5 50 h10 l-.6 4.5 h-8.8 z" fill="#b98a55"/>` +
+        `<path d="M64 38 q-2 -3 0 -6 M69 38 q-2 -3 0 -6" fill="none" ${st(1.6)} opacity=".55"/>`,
+    }).map(([k, food]) => ['eat-' + k, p => svg(bee(p, {
+      eyes: 'happy', mouth: 'smile',
+      back: arm('M34 61 Q30 69 31 76', p, [31, 77]),
+      mid: food,
+      front: arm('M53 61 Q63 66 63 56', p, [63, 55]),
+    }))])),
     beer: p => svg(bee(p, {
       eyes: 'happy', mouth: 'grin',
       back: arm('M34 61 Q30 69 31 76', p, [31, 77]),

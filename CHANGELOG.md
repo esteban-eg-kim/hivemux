@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Bee office: a food truck on the plaza, across from the management office. It opens while the office works: a cook
+  stands at the hatch and resting bees queue to buy something. A bee orders off the menu, the cook hands it over, and
+  the bee eats it by the truck, the food in its hand. At night it stays open under a string of bulbs and sells
+  late-night food. After hours or in the rain the shutter is down and nobody waits. In 2D too.
+- Bee office: on the meter board by the management office, "100%" no longer runs off the right edge.
+- Bee office: the management office is called "Management Office" in English (the sign said "MANAGEMENT") and
+  관리사무소 in Korean (not 관리사무실). The signs shrink the name to fit.
+- Bee office: the button (or `M`) that goes up close to the management office is now "Manager" (관리소장), as the view
+  follows him on his rounds. In 2D it follows him too; before, it stayed on the booth.
 - API terminal: an answer that only quoted "Credit balance is too low" showed the red "Credit used up" warning, as if
   the key had run out. It now shows only when the API says so.
 - Window names: a window with no name of its own now shows "claude" while Claude runs in it, like the others. The API

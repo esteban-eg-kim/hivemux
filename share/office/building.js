@@ -643,15 +643,16 @@ function buildLobby(F, p) {
   for (const [x, z] of [[4.6, -.6], [5.4, .8], [-6.4, -3.2], [6.4, -3.2]]) S('lobby', x, z, [-(x > 0 ? 1 : -1), .4], 'chat');
   for (const [x, z, ry] of [[-4.6, 13.6, 0], [4.6, 13.6, 0], [-4.6, 21.4, Math.PI], [4.6, 21.4, Math.PI]]) grid.block(x - 1.1, z - .3, x + 1.1, z + .3, .05);
   buildBooth(F);
+  buildTruck(F, S);
 }
 
-// ── the management office in front, and its manager / 앞쪽의 관리사무실과 관리소장 ─────────────────────────────
+// ── the management office in front, and its manager / 앞쪽의 관리사무소와 관리소장 ─────────────────────────────
 // A small booth on the plaza by the road. The manager sits at its counter with the paper (in the evening, just
 // sits) and goes out on his rounds: he locks up when everyone clocks out and opens up when they clock in, greets a
 // new bee at the gate and waves one off, rings a hand bell by a bee that has waited long, reads the accounts'
 // meters on the board out front (a lamp turns on the roof from 70%, a phone call from 90%), sweeps the snow and
 // walks the plaza with a torch at night
-// 도로 옆 광장의 작은 관리사무실. 관리소장은 창구에 앉아 신문을 보고 (저녁에는 그냥 앉아 있다) 일하러 나간다: 모두
+// 도로 옆 광장의 작은 관리사무소. 관리소장은 창구에 앉아 신문을 보고 (저녁에는 그냥 앉아 있다) 일하러 나간다: 모두
 // 퇴근하면 문단속, 출근하면 문을 열고, 새 벌은 정문에서 맞고 떠나는 벌은 배웅하고, 오래 기다리는 벌 곁에서 손종을
 // 울리고, 앞 판의 계정 계량기를 본다 (70% 부터 지붕 경광등, 90% 부터 전화). 눈이 오면 쓸고 밤에는 손전등을 들고 돈다
 const BOOTH = { x: -7.6, z: 23.2 };
@@ -664,9 +665,13 @@ function meterDraw(c, w, h, list = []) {
   list.slice(0, 3).forEach((a, k) => {
     const y = 52 + k * 34, pct = Math.max(0, Math.min(100, a.week ?? 0)), hot = pct >= 70;
     c.fillStyle = '#d9dce3'; c.font = '600 16px -apple-system, sans-serif'; c.fillText(a.account === 'default' ? tr('기본', 'default') : a.account.slice(0, 9), 14, y + 14);
-    c.fillStyle = '#3a3f48'; c.fillRect(104, y, 108, 16);
-    c.fillStyle = hot ? '#f5a524' : '#5aa9ff'; c.fillRect(104, y, 108 * pct / 100, 16);
-    c.fillStyle = hot ? '#f5a524' : '#d9dce3'; c.fillText(a.week === null || a.week === undefined ? '—' : `${Math.round(pct)}%`, 218, y + 14);
+    // the bar ends where "100%" still fits, the number set against the right edge / 막대는 "100%" 가 들어갈 자리에서 끝나고 숫자는 오른쪽 끝에 붙인다
+    const bx = 96, bw = w - 62 - bx;
+    c.fillStyle = '#3a3f48'; c.fillRect(bx, y, bw, 16);
+    c.fillStyle = hot ? '#f5a524' : '#5aa9ff'; c.fillRect(bx, y, bw * pct / 100, 16);
+    c.fillStyle = hot ? '#f5a524' : '#d9dce3'; c.textAlign = 'right';
+    c.fillText(a.week === null || a.week === undefined ? '—' : `${Math.round(pct)}%`, w - 12, y + 14);
+    c.textAlign = 'left';
   });
 }
 function buildBooth(F) {
@@ -688,7 +693,7 @@ function buildBooth(F) {
   plant(g, x1 + .5, z1 - .1, .9);
   grid.block(x0, z0, x1, z0, .15); grid.block(x0, z0, x0, z1, .15); grid.block(x0, z1, x1, z1, .15); grid.block(x - 1.4, z + .56, x + 1, z + 1, .05);
   // its name on the roof, the meter board on the front wall / 지붕의 이름, 앞벽의 계량판
-  const sign = canvasTex(512, 96, c => { c.fillStyle = '#2b2f36'; c.fillRect(0, 0, 512, 96); c.fillStyle = '#f4f1ea'; c.font = '700 46px -apple-system, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(tr('관리사무실', 'MANAGEMENT'), 256, 50); });
+  const sign = canvasTex(512, 96, c => { c.fillStyle = '#2b2f36'; c.fillRect(0, 0, 512, 96); c.fillStyle = '#f4f1ea'; const t = tr('관리사무소', 'MANAGEMENT OFFICE'); c.font = '700 46px -apple-system, sans-serif'; c.font = `700 ${Math.min(46, Math.floor(46 * 480 / c.measureText(t).width))}px -apple-system, sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(t, 256, 50); });
   put(g, geo('bsign', () => new THREE.PlaneGeometry(2.6, .48)), new THREE.MeshBasicMaterial({ map: sign }), x, H + .4, z1 + .2, { cast: false });
   block(g, 2.6, .08, .06, C.dark, x, H + .14, z1 + .18, { cast: false });
   W.meter = canvasTex(256, 160, meterDraw); W.meter.redraw(W.limits);
@@ -776,7 +781,7 @@ function managerThink(list, home) {
   if (sky.snow > 0) return mgrGo('sweep', MGR_SPOTS.sweep.map((p, k) => ({ goal: p, pose: 'sweep', secs: 9, say: k ? '' : say('눈 좀 치워야겠네 ❄️', 'Time to sweep the snow ❄️') })));
   if (dark()) return mgrGo('rounds', MGR_SPOTS.rounds.map((p, k) => ({ goal: { ...p, look: [0, 1] }, pose: 'torch', secs: 1.5, say: k ? '' : say('순찰 돌 시간 🔦', 'On my rounds 🔦') })));
 }
-// every frame: walk, pose, say, and the booth's lamps / 매 프레임: 걷기, 자세, 말, 관리사무실 등
+// every frame: walk, pose, say, and the booth's lamps / 매 프레임: 걷기, 자세, 말, 관리사무소 등
 function managerFrame(t, dt, dist) {
   const m = W.manager; if (!m || !m.goal) return;
   if (m.legs.length) step(m, dt); else m.moving = false;
@@ -801,16 +806,165 @@ function managerFrame(t, dt, dist) {
     else if (here && st === 'sweep') { la.rotation.set(-.7, 0, .1); ra.rotation.set(-.55 + Math.sin(t * 4) * .35, 0, -.1); m.body.rotation.x = .18; m.body.rotation.z = Math.sin(t * 4) * .06; }
   }
   m.g.visible = (m.riding ? focus === null || m.y <= focus * FH + .1 : floorShown(m.floor)) && dist < 700;
-  // the booth's view follows him wherever he goes, the camera keeping its angle / 관리사무실 보기는 그를 따라간다. 카메라 각도는 그대로
+  // the manager's view follows him wherever he goes, the camera keeping its angle / 관리소장 보기는 그를 따라간다. 카메라 각도는 그대로
   if (view === 'booth' && !fly && !FLAT) {
     const want = new THREE.Vector3(m.g.position.x, m.g.position.y + 1.1, m.g.position.z), d = want.sub(controls.target).multiplyScalar(Math.min(1, dt * 3));
     controls.target.add(d); camera.position.add(d);
   }
   // the lamp on the roof turns while an account is near its limit; the booth is lit in the dark
-  // 계정이 한도에 가까우면 지붕 경광등이 돈다. 어두우면 관리사무실에 불이 켜진다
+  // 계정이 한도에 가까우면 지붕 경광등이 돈다. 어두우면 관리사무소에 불이 켜진다
   if (W.beacon) { W.beacon.visible = MG.hot; if (MG.hot) W.beacon.material.color.setHSL(.07, 1, .45 + (reduced ? 0 : Math.max(0, Math.sin(t * 7)) * .25)); }
   if (W.boothLamp) W.boothLamp.intensity = dark() ? 6 : 0;
 }
+
+// ── the food truck on the plaza, and its cook / 광장의 푸드 트럭과 요리사 ─────────────────────────────────────────
+// Parked across the plaza from the management office, its hatch to the road. It opens while the office works: the
+// cook stands at the hatch, the awning is out, and resting bees queue to buy something off the menu, then eat it
+// round the truck. At night it sells late-night food under a string of bulbs. After hours or in the rain the
+// shutter is down and nobody waits
+// 관리사무소 맞은편 광장에 서 있고 판매창은 길 쪽이다. 사무실이 일하는 동안 연다: 요리사가 창에 서고 차양이
+// 나오고 쉬는 벌이 줄을 서서 차림표의 음식을 사고 트럭 둘레에서 먹는다. 밤에는 전구 줄을 켜고 야식을 판다.
+// 퇴근 뒤나 비 올 때는 셔터를 내리고 아무도 기다리지 않는다
+const TRUCK = { x: 7.5, z: 22.6, d: 1.6 };
+// the menu, and each thing as it is held: in the right hand, its middle at the hand. Functions: the page learns its
+// language from the first poll
+// 차림표, 그리고 손에 든 모양: 오른손에, 가운데가 손에 오게. 함수인 까닭: 페이지 언어는 첫 poll 에서 정해진다
+// The first four by day, the last four at night: the late-night menu for bees working late (MENU())
+// 앞의 넷은 낮, 뒤의 넷은 밤: 늦게까지 일하는 벌을 위한 야식 차림표 (MENU())
+const SNACKS = () => tr(['꿀호떡', '떡볶이', '어묵', '꿀 레몬에이드', '컵라면', '닭꼬치', '군고구마', '유자차'],
+  ['Honey waffle', 'Hot dog', 'Pretzel', 'Honey lemonade', 'Cup noodles', 'Chicken skewer', 'Sweet potato', 'Citron tea']);
+const FOOD2D = () => tr(['cake', 'cup', 'skewer', 'drink'], ['cake', 'dog', 'pretzel', 'drink']).concat(['noodles', 'chicken', 'potato', 'tea']);   // its pose in bees2d.js / bees2d.js 의 자세
+const lateNightMenu = () => sky.day < .3;
+const MENU = () => lateNightMenu() ? [4, 5, 6, 7] : [0, 1, 2, 3];
+const FOOD = [
+  f => { put(f, cylG(.1, .1, .03, 16), mat(0xc98a3a, { roughness: .6 }), 0, .02, 0, { rx: Math.PI / 2, cast: false });              // a round cake in its paper / 종이에 싼 둥근 과자
+    put(f, boxG(.22, .11, .05), BEE.paper, 0, -.04, 0, { cast: false }); },
+  f => {
+    if (L === 'ko') { put(f, cylG(.07, .055, .1, 14), mat(0xf2efe8, { roughness: .8 }), 0, 0, 0, { cast: false });              // a paper cup of red rice cakes / 빨간 떡 담은 종이컵
+      put(f, cylG(.066, .066, .02, 14), mat(0xd8452b, { roughness: .5 }), 0, .045, 0, { cast: false }); put(f, cylG(.006, .006, .14, 5), C.woodDark, .02, .09, 0, { rz: .3, cast: false }); return; }
+    put(f, geo('bun', () => new THREE.CapsuleGeometry(.045, .16, 4, 8)), mat(0xd9a05b, { roughness: .7 }), 0, 0, 0, { rz: Math.PI / 2, cast: false });   // a hot dog / 핫도그
+    put(f, geo('dog', () => new THREE.CapsuleGeometry(.03, .2, 4, 8)), mat(0xb5442a, { roughness: .5 }), 0, .03, 0, { rz: Math.PI / 2, cast: false });
+  },
+  f => {
+    if (L === 'ko') { put(f, cylG(.006, .006, .3, 5), C.woodDark, 0, .05, 0, { cast: false });                                 // fish cake folded on a skewer / 꼬치에 접은 어묵
+      for (const k of [0, 1, 2]) put(f, boxG(.1, .045, .03), mat(0xd9b27a, { roughness: .7 }), 0, .07 + k * .05, 0, { ry: k % 2 ? .5 : -.5, cast: false }); return; }
+    put(f, geo('pretzel', () => new THREE.TorusGeometry(.07, .022, 8, 18)), mat(0x9a5a22, { roughness: .6 }), 0, .03, 0, { cast: false });   // a pretzel / 프레첼
+  },
+  f => { put(f, cylG(.06, .05, .14, 12), mat(0xf7d54a, { roughness: .2, transparent: true, opacity: .85 }), 0, 0, 0, { cast: false });   // honey lemonade with a straw / 빨대 꽂은 꿀 레몬에이드
+    put(f, cylG(.008, .008, .12, 5), mat(0xd9534f), .02, .1, 0, { rz: .2, cast: false }); },
+  // the late-night menu / 야식 차림표
+  f => { put(f, cylG(.075, .06, .12, 14), BEE.cup, 0, 0, 0, { cast: false }); put(f, cylG(.077, .07, .03, 14), mat(0xd8452b, { roughness: .5 }), 0, .01, 0, { cast: false });   // cup noodles and chopsticks / 컵라면과 젓가락
+    put(f, cylG(.07, .07, .01, 14), mat(0xe8b04a, { roughness: .6 }), 0, .058, 0, { cast: false });
+    for (const dx of [-.012, .012]) put(f, cylG(.005, .005, .2, 5), C.woodDark, .02 + dx, .12, 0, { rz: -.35, cast: false }); },
+  f => { put(f, cylG(.006, .006, .32, 5), C.woodDark, 0, .06, 0, { cast: false });                                             // chicken on a skewer, glazed / 양념 바른 닭꼬치
+    for (const k of [0, 1, 2]) put(f, boxG(.075, .055, .065, .02), mat(0xa4471f, { roughness: .45 }), 0, .08 + k * .06, 0, { ry: k * .6, cast: false }); },
+  f => { put(f, geo('potato', () => new THREE.CapsuleGeometry(.05, .1, 4, 10)), mat(0x7a3550, { roughness: .8 }), 0, .03, 0, { cast: false });   // a roast sweet potato in paper / 종이에 싼 군고구마
+    put(f, sphG(.046, 10), mat(0xf2b33d, { roughness: .6 }), 0, .1, 0, { s: [1, .45, 1], cast: false }); put(f, cylG(.062, .058, .08, 12), BEE.paper, 0, -.02, 0, { cast: false }); },
+  f => { put(f, cylG(.06, .05, .13, 12), BEE.cup, 0, 0, 0, { cast: false }); put(f, cylG(.063, .058, .05, 12), mat(0xb98a55, { roughness: .9 }), 0, -.005, 0, { cast: false });   // hot citron tea with a lid / 뚜껑 덮은 따뜻한 유자차
+    put(f, cylG(.062, .062, .015, 12), mat(0xf2efe8, { roughness: .5 }), 0, .07, 0, { cast: false }); },
+];
+const truckOpen = () => !shiftOff && !sky.rain;
+const T_LIGHT = (list, o) => { o.visible = false; list.push(o); };
+function buildTruck(F, S) {
+  const g = F.group, grid = F.grid, x = TRUCK.x, z = TRUCK.z, zf = z + TRUCK.d / 2, zb = z - TRUCK.d / 2;
+  const paint = mat(0xf2c14e, { roughness: .55 }), trim = mat(0x3b2a12, { roughness: .6 }), inner = mat(0xe9e2d3, { roughness: .9 });
+  const keep = o => { o.userData.keep = true; return o; };
+  block(g, 4.6, .22, TRUCK.d - .1, C.dark, x - .4, .18, z, { cast: false });                       // the chassis / 차대
+  for (const wx of [x - 1.9, x + .9]) for (const wz of [zb + .05, zf - .05]) put(g, cylG(.3, .3, .2, 18), C.dark, wx, .3, wz, { rx: Math.PI / 2 });
+  // the box: closed below the hatch, the roof above it, walls round the cook. The counter is low enough that she shows
+  // from the shoulders up, her hands on it; her hat just clears the roof
+  // 짐칸: 창 아래는 막혔고 위는 지붕, 요리사 둘레는 벽. 판매대는 요리사가 어깨부터 보이고 손을 얹을 만큼 낮다. 모자는 지붕에 닿지 않는다
+  block(g, 3.0, .65, TRUCK.d, paint, x, .35, z, { r: .04 });
+  block(g, 3.0, .2, TRUCK.d, paint, x, 2.08, z, { r: .04 });
+  block(g, 3.0, 1.08, .06, inner, x, 1.0, zb + .03);                                                // the back wall, inside / 안쪽 뒷벽
+  for (const ex of [x - 1.3, x + 1.3]) block(g, .4, 1.08, TRUCK.d, paint, ex, 1.0, z);              // either side of the hatch / 창 양옆
+  block(g, 2.3, .05, .34, C.stone, x, 1.0, zf + .1, { cast: false });                              // the counter / 판매대
+  // a stripe under it, standing a hair proud of the box so its faces don't fight the paint
+  // 아래 띠. 짐칸 면과 겹쳐 깜박이지 않게 살짝 튀어나오게 한다
+  block(g, 3.02, .08, .72, trim, x, .35, zf - .35, { cast: false });
+  // the cab, toward the gate / 정문 쪽 운전석
+  block(g, .85, 1.3, TRUCK.d, paint, x - 1.93, .35, z, { r: .06 });
+  block(g, .04, .55, TRUCK.d - .3, C.glass, x - 2.36, 1.0, z, { cast: false });
+  for (const sz of [zb - .005, zf + .005]) block(g, .5, .45, .02, C.glass, x - 1.95, 1.05, sz, { cast: false });
+  // its name on top, toward the road / 위쪽 이름. 길 쪽
+  const sign = canvasTex(512, 112, c => { c.fillStyle = '#3b2a12'; c.fillRect(0, 0, 512, 112); c.fillStyle = '#ffd36a'; const t = tr('꿀벌 분식', 'BUZZ BITES'); c.font = '800 54px -apple-system, sans-serif'; c.font = `800 ${Math.min(54, Math.floor(54 * 470 / c.measureText(t).width))}px -apple-system, sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(t, 256, 60); });
+  put(g, geo('tsign', () => new THREE.PlaneGeometry(2.4, .52)), new THREE.MeshBasicMaterial({ map: sign }), x, 2.6, z + .25, { cast: false });
+  block(g, 2.4, .32, .06, trim, x, 2.3, z + .17, { cast: false });
+  // the menu on a stand by the hatch / 판매창 옆 세움 간판의 차림표
+  // day or night, truckFrame redraws it / 낮이냐 밤이냐에 따라 truckFrame 이 다시 그린다
+  const menu = canvasTex(256, 320, (c, w, h, night = lateNightMenu()) => {
+    c.fillStyle = night ? '#1b1530' : '#23272e'; c.fillRect(0, 0, 256, 320); c.fillStyle = night ? '#ff8a5c' : '#ffd36a'; c.font = '800 34px -apple-system, sans-serif'; c.textAlign = 'center';
+    c.fillText(night ? tr('야식', 'LATE NIGHT') : tr('차림표', 'MENU'), 128, 52);
+    c.fillStyle = '#f4f1ea'; const items = MENU().map(k => SNACKS()[k]); c.font = '600 26px -apple-system, sans-serif';
+    c.font = `600 ${Math.min(26, Math.floor(26 * 236 / Math.max(...items.map(m => c.measureText(m).width))))}px -apple-system, sans-serif`;
+    items.forEach((m, k) => c.fillText(m, 128, 112 + k * 52));
+  });
+  const stand = new THREE.Group(); stand.position.set(x + 1.95, 0, zf + .55); stand.rotation.y = -.35; g.add(stand);
+  block(stand, .62, .95, .06, trim, 0, 0, 0, { cast: false });
+  put(stand, geo('tmenu', () => new THREE.PlaneGeometry(.54, .68)), new THREE.MeshBasicMaterial({ map: menu }), 0, .52, .035, { cast: false });
+  // what opens and closes: the awning and the shutter / 열고 닫는 것: 차양과 셔터
+  W.truck = {
+    awning: keep(put(g, boxG(2.5, .04, .5), mat(0xd9534f, { roughness: .8 }), x, 2.22, zf + .22, { rx: .3 })),
+    shutter: keep(block(g, 2.2, 1.06, .03, mat(0xa9adb3, { roughness: .5, metalness: .4 }), x, 1.02, zf - .02, { cast: false })),
+    menu, night: lateNightMenu(), lights: [],
+  };
+  // at night, open late: a string of bulbs under the awning and a red lantern by the hatch
+  // 밤에 늦게까지 열 때: 차양 아래 전구 줄과 판매창 옆 빨간 등
+  const bulb = new THREE.MeshBasicMaterial({ color: 0xffe08a }), lantern = new THREE.MeshBasicMaterial({ color: 0xff5a3c });
+  T_LIGHT(W.truck.lights, keep(block(g, 2.5, .012, .012, C.dark, x, 2.08, zf + .47, { cast: false })));
+  for (let k = 0; k < 9; k++) T_LIGHT(W.truck.lights, keep(put(g, sphG(.045, 8), bulb, x - 1.2 + k * .3, 2.03 - (k % 2) * .03, zf + .47, { cast: false })));
+  T_LIGHT(W.truck.lights, keep(put(g, sphG(.17, 12), lantern, x + 1.38, 1.72, zf + .38, { s: [1, 1.3, 1], cast: false })));
+  for (const dy of [-.23, .23]) T_LIGHT(W.truck.lights, keep(put(g, cylG(.09, .09, .04, 12), C.dark, x + 1.38, 1.72 + dy, zf + .38, { cast: false })));
+  grid.block(x - 2.4, zb - .05, x + 1.55, zf + .3, .1); grid.block(x + 1.6, zf + .4, x + 2.3, zf + .7, .05);
+  // the queue at the hatch, where a bee orders and is handed its food (truckFrame); then places round the truck to
+  // eat it, kept for bees with something in hand (lounge())
+  // 판매창 앞 줄: 주문하고 음식을 받는다 (truckFrame). 그다음 트럭 둘레에서 먹는 자리. 손에 든 벌만 온다 (lounge())
+  for (const [qx, qz] of [[x - .6, zf + 1.1], [x + .55, zf + 1.05]]) S('truck', qx, qz, [0, -1], 'order');
+  // they face the road, half turned to each other / 길 쪽을 보고 서로 반쯤 돌아선다
+  for (const [qx, qz, look] of [[x + 2.15, zf + 1.7, [.5, 1]], [x + 3.1, zf + 1.4, [-.6, 1]], [x - 1.85, zf + 1.6, [.3, 1]]]) S('eat', qx, qz, look, 'eat');
+  if (!W.cook) {
+    W.cook = { key: 'cook', col: new THREE.Color(0xd9534f), phase: .7, legs: [], pos: { x, z: z + .15 }, y: .3, floor: 0, facing: 0, arrived: true,
+      persona: { ...persona('cook'), sex: 'f', face: null, hat: 'chef', hatCol: 0xffffff, hair: 'bun', glasses: null, wear: 'apron', size: 1, wide: 1.05 } };
+    makeBee(W.cook); W.cook.tag.visible = W.cook.ask.visible = false; W.cook.pick.forEach(o => { o.userData.bee = null; });
+    W.cook.goal = { pose: 'bar', look: [0, 1] };
+  }
+}
+// every frame: open or shut, the cook at the hatch, a word to the one in front / 매 프레임: 열고 닫기, 창의 요리사, 앞의 벌에게 한마디
+function truckFrame(t, dt) {
+  const c = W.cook, T = W.truck; if (!c || !T) return;
+  const open = truckOpen();
+  T.awning.visible = open; T.shutter.visible = !open;
+  const night = lateNightMenu();
+  if (T.night !== night) { T.night = night; T.menu.redraw(night); }
+  for (const o of T.lights) o.visible = open && night;
+  if (FLAT) { const el = document.getElementById('f-truck'); if (el && el.dataset.open !== String(open)) { el.dataset.open = open; el.querySelector('.f-shutter').style.display = open ? 'none' : ''; el.querySelector('.f-awning').style.display = open ? '' : 'none'; }
+    if (el && el.dataset.night !== String(open && night)) { el.dataset.night = open && night; el.querySelector('.f-lights').style.display = open && night ? '' : 'none'; } }
+  animate(c, t, dt); c.g.visible = open && floorShown(0);
+  if (!open) return;
+  // one order at a time: the cook greets the bee at the hatch, it orders, she hands it over, it thanks her and goes
+  // off to eat (lounge()). The other one in the queue waits its turn
+  // 주문은 한 번에 하나: 요리사가 창 앞 벌을 맞고, 벌이 주문하고, 요리사가 건네고, 벌이 인사하고 먹으러 간다
+  // (lounge()). 줄의 다른 벌은 차례를 기다린다
+  const Q = W.spots.filter(s => s.kind === 'truck');
+  for (const s of Q) {
+    const b = s.by, here = b && b.arrived && !b.legs.length && b.spot === s && !hasSnack(b);
+    if (s.served && (s.served !== b || !(b.arrived && b.spot === s))) s.served = null;
+    if (here && !s.served && !Q.some(o => o.served && o.step < 3) && t > (T.next || 0)) {
+      s.served = b; s.t0 = t; s.step = 0; const M = MENU(); s.k = M[(hueOf(b.key) + Math.floor(Date.now() / 600000)) % M.length];
+      const hi = night ? tr(['야근이에요? 따뜻한 거 드세요 🌙', '늦게까지 고생 많아요! 뭐 드려요?', '출출하죠? 뭐 드릴까요?'], ['Working late? Something warm 🌙', 'Late one tonight? What will it be?', 'Peckish? What can I get you?'])
+        : tr(['어서 오세요! 뭐 드릴까요? 🍯', '오늘도 수고 많아요! 뭐 드려요?', '뭐 드릴까요? 🍯'], ['Hi there! What can I get you? 🍯', 'Long day? What will it be?', 'What can I get you? 🍯']);
+      sayOver(c, hi[(hueOf(b.key) + Math.floor(t / 30)) % hi.length], 2500);
+    }
+    if (!s.served || s.served !== b) continue;
+    const n = SNACKS()[s.k], dt0 = t - s.t0;
+    // one bubble at a time / 말풍선은 하나씩
+    if (s.step === 0 && dt0 > 2.7) { s.step = 1; sayOver(b, tr(`${n} 하나 주세요!`, `One ${n.toLowerCase()}, please!`), 3000); }
+    else if (s.step === 1 && dt0 > 5.9) { s.step = 2; sayOver(c, tr(`${n} 나왔습니다! 맛있게 드세요 😋`, `${n}, here you go! Enjoy 😋`), 2800); }
+    else if (s.step === 2 && dt0 > 8.9) { s.step = 3; b.snack = { k: s.k, until: performance.now() + (90 + Math.random() * 60) * 1000 }; b.spotUntil = 0; sayOver(b, tr('잘 먹을게요! 🍯', 'Thanks! 🍯'), 2500); T.next = t + 2.7; }
+  }
+}
+// something from the truck in hand, not eaten yet / 트럭에서 산 것을 들고 있고 아직 다 안 먹었다
+const hasSnack = b => !!b.snack && performance.now() < b.snack.until;
 
 function buildWork(F, p, nth) {
   const g = F.group, y = F.y, grid = F.grid;
@@ -1113,6 +1267,7 @@ function dress(b, P, body, head) {
     case 'beret': put(H, cylG(.28, .25, .07, 24), hat, .04, .24, 0, { rz: -.25 }); put(H, sphG(.025, 8), hat, .1, .3, 0, nc); top = .33; break;
     case 'sunhat': disc(.5, .02, .15, hat); put(H, dome(.26), hat, 0, .12, 0); put(H, cylG(.262, .262, .05, 24), M(0xffffff), 0, .15, 0, nc); top = .38; break;
     case 'headband': put(H, geo('hband', () => new THREE.TorusGeometry(.272, .032, 8, 28)), hat, 0, .1, 0, { rx: Math.PI / 2 - .15, ...nc }); break;
+    case 'chef': put(H, cylG(.22, .2, .18, 22), hat, 0, .27, 0); for (const [hx, hz] of [[-.09, 0], [.09, 0], [0, .08], [0, -.08]]) put(H, sphG(.11, 14), hat, hx, .38, hz, nc); top = .5; break;
     case 'hardhat': put(H, dome(.31), hat, 0, .02, 0, { s: [1, .88, 1] }); disc(.36, .025, .04); put(H, boxG(.05, .05, .5), hat, 0, .28, 0, nc); top = .32; break;
     case 'bow': case 'flower': {
       const g = new THREE.Group(); g.position.set(.16, .19, .08); g.rotation.set(-.3, .5, -.5); H.add(g);
@@ -1132,6 +1287,7 @@ function dress(b, P, body, head) {
       put(body, sphG(.035, 10), P.wear === 'barman' ? BEE.limb : own, 0, .93, .25, nc);
       if (P.wear === 'barman') { block(body, .4, .44, .015, M(0xf4f1ea), 0, .28, .3, nc); for (const sx of [-1, 1]) block(body, .03, .3, .015, M(0xf4f1ea), sx * .14, .7, .27, { rx: -.3, ...nc }); }
       break;
+    case 'apron': block(body, .4, .5, .015, M(0xf4f1ea), 0, .26, .3, nc); for (const sx of [-1, 1]) block(body, .03, .3, .015, M(0xf4f1ea), sx * .14, .7, .27, { rx: -.3, ...nc }); break;
     case 'vest': put(body, shell(0, 1.85, true), own, 0, .62, 0, { s: fit }); break;
     case 'hoodie': put(body, shell(0, 1.62), own, 0, .62, 0, { s: fit }); put(body, geo('hood', () => new THREE.TorusGeometry(.17, .07, 8, 20)), own, 0, .98, -.12, { rx: Math.PI / 2 - .5, ...nc }); break;
     case 'overalls': {
@@ -1188,6 +1344,9 @@ function makeBee(b) {
   const mug = new THREE.Group(); hand.add(mug); put(mug, cylG(.065, .06, .16, 14), BEE.beer, 0, 0, 0, { cast: false }); put(mug, cylG(.068, .068, .04, 14), BEE.cup, 0, .09, 0, { cast: false });
   const paddle = new THREE.Group(); hand.add(paddle); put(paddle, cylG(.13, .13, .02, 16), BEE.paddle, 0, .12, 0, { rx: Math.PI / 2 }); put(paddle, cylG(.02, .02, .12, 6), C.woodDark, 0, 0, 0);
   const papers = block(hand, .22, .08, .28, BEE.paper, 0, -.02, .05);
+  // what a bee bought at the food truck, one of the menu (SNACKS) / 푸드 트럭에서 산 것. 차림표(SNACKS) 중 하나
+  const food = new THREE.Group(); food.visible = false; food.scale.setScalar(1.3); hand.add(food);
+  for (const make of FOOD) { const f = new THREE.Group(); f.visible = false; make(f); food.add(f); }
   // at home: an open book in both hands, a phone in the right, held up to the face / 집에서: 두 손에 펼친 책, 얼굴 앞에 든 휴대폰
   const book = new THREE.Group(); book.position.set(0, .66, .4); book.rotation.x = .6; book.visible = false; body.add(book);
   const cover = mat(DYE[(hueOf(b.key) + 3) % DYE.length], { roughness: .7 });
@@ -1213,7 +1372,7 @@ function makeBee(b) {
   const askEl = document.createElement('div'); askEl.className = 'ask'; askEl.innerHTML = '<b>?</b><span></span>'; askEl.addEventListener('click', () => openPop(b, true));
   const ask = wrap(askEl); ask.position.set(0, above, 0); g.add(ask);
   scene.add(g);
-  Object.assign(b, { g, body, head, wings, arms, feet: legs, jar, cup, mug, paddle, papers, book, phone, umbrella, tag, tagEl, ask, askEl, pick, persona: P });
+  Object.assign(b, { g, body, head, wings, arms, feet: legs, jar, cup, mug, paddle, papers, food, book, phone, umbrella, tag, tagEl, ask, askEl, pick, persona: P });
 }
 
 // where a bee belongs now: a floor, a point, how it looks and what it does there / 지금 벌이 있을 곳
@@ -1247,9 +1406,14 @@ function decide(b) {
 // a resting spot of its own, kept a few minutes, then another / 자기 쉬는 자리. 몇 분 지키다 다른 곳으로
 function lounge(b) {
   const now = performance.now();
-  if (!b.spot || now > b.spotUntil || !W.spots.includes(b.spot) || openAir(b.spot)) {
+  // the truck's queue is for bees with nothing in hand, the places round it for those eating; one handed its food
+  // goes to eat it there if there is room
+  // 트럭 줄은 빈손인 벌, 그 둘레 자리는 먹는 벌. 음식을 받은 벌은 자리가 있으면 거기 가서 먹는다
+  const snack = hasSnack(b); if (!snack) b.snack = null;
+  const fits = s => !openAir(s) && !shut(s) && (s.kind === 'truck' ? !snack : s.kind === 'eat' ? snack : true);
+  if (!b.spot || now > b.spotUntil || !W.spots.includes(b.spot) || !fits(b.spot)) {
     if (b.spot) b.spot.by = null;
-    const free = W.spots.filter(s => !s.by && !openAir(s)), pref = hueOf(b.key) % Math.max(1, free.length);
+    const all = W.spots.filter(s => !s.by && fits(s)), eat = snack ? all.filter(s => s.kind === 'eat') : [], free = eat.length ? eat : all, pref = hueOf(b.key) % Math.max(1, free.length);
     b.spot = free.length ? free[(pref + Math.floor(now / 60000)) % free.length] : null;
     if (b.spot) b.spot.by = b;
     b.spotUntil = now + (120 + Math.random() * 180) * 1000;
@@ -1350,7 +1514,11 @@ function animate(b, t, dt) {
   const [la, ra] = b.arms, [ll, rl] = b.feet, flap = reduced ? 0 : Math.sin(ph * (b.sprint && b.moving ? 60 : st === 'wait' ? 30 : 8)) * (b.sprint && b.moving ? .9 : st === 'wait' ? .5 : .15);
   b.wings[0].rotation.y = -.25 - flap; b.wings[1].rotation.y = .25 + flap;
   b.body.position.y = 0; b.body.rotation.x = 0; b.body.rotation.z = 0; la.rotation.set(0, 0, .15); ra.rotation.set(0, 0, -.15); ll.rotation.x = 0; rl.rotation.x = 0;
-  b.jar.visible = st === 'jar' && b.arrived; b.cup.visible = st === 'coffee' && b.arrived; b.mug.visible = st === 'beer' && b.arrived; b.paddle.visible = st === 'pong' && b.arrived; b.papers.visible = false;
+  // the snack shows in hand on the way and at the truck; while eating it is lifted to the mouth (below)
+  // 산 음식은 가는 길과 트럭에서 손에 보인다. 먹을 때는 입으로 올린다 (아래)
+  const food = !!b.food && hasSnack(b) && ['eat', 'order', 'walk', 'coffee', 'chat'].includes(st);
+  if (b.food) { b.food.visible = food; if (food) b.food.children.forEach((f, k) => { f.visible = k === b.snack.k; }); }
+  b.jar.visible = st === 'jar' && b.arrived; b.cup.visible = st === 'coffee' && b.arrived && !food; b.mug.visible = st === 'beer' && b.arrived; b.paddle.visible = st === 'pong' && b.arrived; b.papers.visible = false;
   b.book.visible = st === 'read' && here; b.phone.visible = st === 'phone' && here;
   b.head.rotation.x = 0;
   if (b.umbrella) b.umbrella.visible = sky.rain > 0 && outdoors(b) && st !== 'swim';
@@ -1374,6 +1542,8 @@ function animate(b, t, dt) {
   else if (st === 'wait') { ra.rotation.z = -2.6 + Math.sin(ph * 6) * .25; b.body.position.y = Math.abs(Math.sin(ph * 3)) * .1; b.head.rotation.x = -.1; }
   else if (st === 'jar') { ra.rotation.x = -1.2; ra.rotation.z = -.2; b.body.position.y = Math.max(0, Math.sin(ph * 2.2)) * .18; }
   else if (st === 'coffee') { ra.rotation.x = -1.3 - Math.max(0, Math.sin(ph * .8)) * .5; b.head.rotation.x = 0; }
+  else if (st === 'eat') { const bite = Math.max(0, Math.sin(ph * 1.3)); ra.rotation.x = -1.25 - bite * 1.0; ra.rotation.z = -.15 - bite * .25; b.head.rotation.x = bite * .12; b.body.position.y = bite > .9 ? Math.sin(ph * 30) * .01 : 0; }
+  else if (st === 'order') { ra.rotation.x = -.7; la.rotation.z = .25; b.head.rotation.x = -.06; b.body.rotation.z = Math.sin(ph * 1.4) * .03; }
   else if (st === 'pong') { ra.rotation.x = -1 + Math.sin(ph * 3.2 + b.goal.pong * Math.PI) * .7; ra.rotation.z = -.4; b.body.position.y = Math.abs(Math.sin(ph * 3.2)) * .05; }
   else if (st === 'board') { ra.rotation.x = -1.9 + Math.sin(ph * 4) * .2; ra.rotation.z = -.2 + Math.cos(ph * 3) * .2; }
   else if (st === 'beer') { ra.rotation.x = -1.2 - Math.max(0, Math.sin(ph * .7)) * .6; la.rotation.z = .25 + Math.max(0, Math.sin(ph * 1.9)) * .35; b.body.rotation.z = Math.sin(ph * 1.1) * .04; }
@@ -1476,6 +1646,7 @@ async function poll() {
       if (b.fresh) { b.floor = g.floor; b.y = g.y ?? g.floor * FH; b.pos.x = g.x; b.pos.z = g.z; b.legs = []; b.arrived = true; b.fresh = false; }
       else route(b, g);
       if (!String(g.key).startsWith('spot') && b.spot) { b.spot.by = null; b.spot = null; }
+      if (!String(g.key).startsWith('spot')) b.snack = null;   // called back to work: the snack is gone / 일하러 불려 가면 먹던 것은 없다
     }
   }
   first = false;
@@ -1554,9 +1725,9 @@ function drawFloorBar() {
   const hv = document.createElement('button'); hv.type = 'button'; hv.id = 'homeview'; hv.className = 'spread';
   hv.innerHTML = `<span class="fl"><b>⌂</b><span>${tr('벌집 아파트', 'Hive Residence')}</span></span><span class="ct"></span>`; hv.title = tr('벌집 아파트 (H)', 'Hive Residence (H)');
   hv.onclick = () => { focus = null; view = view === 'home' ? 'office' : 'home'; applyFocus(); }; nav.append(hv);
-  // the management office close up; the view follows the manager on his rounds / 관리사무실 가까이. 관리소장이 나가면 따라간다
+  // the manager close up, at his counter or on his rounds / 관리소장 가까이. 창구에 있든 나가 있든 따라간다
   const mv = document.createElement('button'); mv.type = 'button'; mv.id = 'boothview'; mv.className = 'spread';
-  mv.innerHTML = `<span class="fl"><b>⌂</b><span>${tr('관리사무실', 'Management')}</span></span>`; mv.title = tr('관리사무실 (M)', 'Management office (M)');
+  mv.innerHTML = `<span class="fl"><b>⌂</b><span>${tr('관리소장', 'Manager')}</span></span>`; mv.title = tr('관리소장 (M)', 'Manager (M)');
   mv.onclick = () => { focus = null; view = view === 'booth' ? 'office' : 'booth'; applyFocus(); }; nav.append(mv);
   for (const F of [...W.floors].reverse()) add(F.i, F.kind === 'roof' ? 'R' : `${F.i + 1}F`, F.label);
 }
@@ -2238,6 +2409,8 @@ function weather(t, dt, near) {
 }
 // open to the sky: no swimming, sunbathing, fire pit or roof lawn in the rain; no pool or loungers in the snow
 // 하늘이 뚫린 곳: 비 오면 수영, 일광욕, 화롯가, 옥상 잔디는 쉰다. 눈 오면 수영장과 선베드
+// the food truck's places while it is shut / 푸드 트럭이 닫혔을 때 그 자리
+const shut = s => (s.kind === 'truck' || s.kind === 'eat') && !truckOpen();
 const openAir = s => sky.rain ? ['pool', 'sun', 'fire', 'roof'].includes(s.kind) : sky.snow ? ['pool', 'sun'].includes(s.kind) : false;
 // in a flat is indoors whatever the bee is doing there: up off the ground and behind the glass. Always a boolean:
 // three.js hides only on false, and W.floors[-1] made it undefined, an umbrella over a bee on its sofa
@@ -2353,6 +2526,8 @@ function look2d(b) {
 // what a bee is doing, as a cartoon pose / 벌이 하는 일을 카툰 자세로
 function pose2d(b) {
   if (b.flying || b.moving || b.riding) return 'walking';
+  // at the truck: ordering, then eating what it was handed / 트럭에서: 주문하고, 받은 것을 먹는다
+  if (b.arrived && !b.legs.length && b.goal && (b.goal.kind === 'truck' || b.goal.kind === 'eat')) return hasSnack(b) ? 'eat-' + FOOD2D()[b.snack.k] : 'order';
   const st = b.legs.length ? b.legs[0].pose || 'walk' : b.goal ? b.goal.pose : 'walk';
   return { type: 'typing', wait: 'waiting', jar: 'done', coffee: 'resting', sit: 'resting', beer: 'beer', bar: 'standing', chat: 'chat', board: 'board',
     pong: 'pong', swim: 'swim', clap: 'clapping', tv: 'tv', read: 'reading', phone: 'phone', walk: 'walking', bell: 'waiting', wave: 'waiting',
@@ -2438,14 +2613,34 @@ function flatScene() {
       if (c.who && c.who.left) out.push(T(c.x, c.yc - .2, tr('빈집', 'VACANT'), 'f-vac'));
     });
   }
-  // the management office on the plaza, by the road / 도로 옆 광장의 관리사무실
+  // the management office on the plaza, by the road / 도로 옆 광장의 관리사무소
   {
-    const by = BOOTH2D(), bh = 2.5 * k * .9, bx0 = sxOf(BX2 - 1.6), bw = 3.2 * k;
+    const by = BOOTH2D(), bh = 2.5 * k * .9, bx0 = sxOf(BX2 - 1.6), bw = 3.2 * k, sign = tr('관리사무소', 'MANAGEMENT OFFICE');
     out.push(`<g class="f-booth"><rect x="${bx0}" y="${by - bh}" width="${bw}" height="${bh}" fill="#f1ece2" ${ink}/>` +
       `<rect x="${bx0 + bw * .08}" y="${by - bh * .78}" width="${bw * .55}" height="${bh * .38}" fill="#cfe6f2" ${ink}/>` +
       `<rect x="${bx0 + bw * .72}" y="${by - bh * .8}" width="${bw * .2}" height="${bh * .8}" fill="#8d6544" ${ink}/>` +
       `<rect x="${bx0 - bw * .06}" y="${by - bh - 12}" width="${bw * 1.12}" height="13" rx="2" fill="#2b2f36"/>` +
-      `<g id="f-beacon"></g><text x="${bx0 + bw / 2}" y="${by - bh - 2.5}" text-anchor="middle" fill="#f4f1ea" style="font: 700 9px var(--f-body)">${escape(tr('관리사무실', 'MANAGEMENT'))}</text></g>`);
+      `<g id="f-beacon"></g><text x="${bx0 + bw / 2}" y="${by - bh - 2.5}" text-anchor="middle" fill="#f4f1ea" style="font: 700 ${Math.min(9, bw * 1.05 / (sign.length * .62)).toFixed(1)}px var(--f-body)">${escape(sign)}</text></g>`);
+  }
+  // the food truck on the plaza strip, where its queue stands; open or shut by truckFrame
+  // 광장 띠 위의 푸드 트럭. 줄 선 벌이 그 앞에 선다. 열고 닫기는 truckFrame
+  {
+    const fy = TRUCK2D(), u = k * .8 * T2.s, x0 = tx2(TRUCK.x - 1.5), x1 = tx2(TRUCK.x + 1.5), cx0 = tx2(TRUCK.x - 2.36), hx0 = tx2(TRUCK.x - 1.1), hx1 = tx2(TRUCK.x + 1.1);
+    const name = tr('꿀벌 분식', 'BUZZ BITES'), fs = Math.min(14, (x1 - x0) * .9 / ([...name].length * .62)).toFixed(1);
+    out.push(`<g id="f-truck"><rect x="${cx0}" y="${fy - u * 1.6}" width="${x0 - cx0}" height="${u * 1.3}" rx="4" fill="#f2c14e" ${ink}/>` +
+      `<rect x="${cx0 + 3}" y="${fy - u * 1.45}" width="${(x0 - cx0) * .55}" height="${u * .45}" fill="#cfe6f2" ${ink}/>` +
+      `<rect x="${x0}" y="${fy - u * 2.2}" width="${x1 - x0}" height="${u * 1.9}" rx="3" fill="#f2c14e" ${ink}/>` +
+      `<rect x="${hx0}" y="${fy - u * 1.85}" width="${hx1 - hx0}" height="${u * .7}" fill="#5a4630" ${ink}/>` +
+      `<rect x="${hx0 - 3}" y="${fy - u * 1.17}" width="${hx1 - hx0 + 6}" height="4" fill="#c9c4ba" ${ink}/>` +
+      `<rect class="f-shutter" x="${hx0}" y="${fy - u * 1.85}" width="${hx1 - hx0}" height="${u * .7}" fill="#a9adb3" ${ink}/>` +
+      `<path class="f-awning" d="M${hx0 - 4} ${fy - u * 1.95} H${hx1 + 4} l6 ${u * .35} H${hx0 - 10}z" fill="#d9534f" ${ink}/>` +
+      // the late-night lights: bulbs under the awning, a red lantern by the hatch / 야식 불빛: 차양 아래 전구, 판매창 옆 빨간 등
+      `<g class="f-lights" style="display:none"><path d="M${hx0 - 8} ${fy - u * 1.6 + 1} H${hx1 + 8}" stroke="#2a241d" stroke-width="1"/>` +
+      Array.from({ length: 9 }, (_, k) => `<circle cx="${hx0 - 6 + k * (hx1 - hx0 + 12) / 8}" cy="${fy - u * 1.6 + 3.5 + (k % 2) * 1.2}" r="2.3" fill="#ffe08a" stroke="#2a241d" stroke-width=".8"/>`).join('') +
+      `<ellipse cx="${hx1 + 7}" cy="${fy - u * 1.3}" rx="5" ry="6.5" fill="#ff5a3c" ${ink}/><path d="M${hx1 + 3} ${fy - u * 1.3} h8" stroke="#2a241d" stroke-width="1"/></g>` +
+      `<rect x="${x0 + 6}" y="${fy - u * 2.2 - 13}" width="${x1 - x0 - 12}" height="13" rx="2" fill="#3b2a12"/>` +
+      `<text x="${(x0 + x1) / 2}" y="${fy - u * 2.2 - 3}" text-anchor="middle" fill="#ffd36a" style="font: 800 ${fs}px var(--f-body)">${escape(name)}</text>` +
+      [TRUCK.x - 1.9, TRUCK.x + .9].map(wx => `<circle cx="${tx2(wx)}" cy="${fy - u * .28}" r="${u * .3}" fill="#2a241d"/>`).join('') + '</g>');
   }
   for (const x of [X0 - 6.2, X1 + 3, FX1 - 1]) out.push(`<path d="M${sxOf(x)} ${gy} v-26" stroke="#7a5638" stroke-width="7"/><circle cx="${sxOf(x)}" cy="${gy - 40}" r="20" fill="#4f9a5a" ${ink}/><circle cx="${sxOf(x) - 13}" cy="${gy - 30}" r="12" fill="#3f8a4c" ${ink}/>`);
   out.push(`<g id="f-rain"></g><g id="f-bees"></g><g id="f-tags"></g>`);
@@ -2454,14 +2649,24 @@ function flatScene() {
   for (const b of bees.values()) if (b.f2) b.f2.el = null, b.f2.art = '';
   if (W.bartender && W.bartender.f2) W.bartender.f2.el = null, W.bartender.f2.art = '';
   if (W.manager && W.manager.f2) W.manager.f2.el = null, W.manager.f2.art = '';
+  if (W.cook && W.cook.f2) W.cook.f2.el = null, W.cook.f2.art = '';
   flat.order = ''; flat.skyAt = 0; flat.comb = -1; flat.tagsAt = 0;
 }
-// in 2D the management office stands on the ground left of the building, where it can be seen / 2D 에서 관리사무실은
+// in 2D the management office stands on the ground left of the building, where it can be seen / 2D 에서 관리사무소는
 // 건물 왼쪽 땅 위에 선다. 거기라야 보인다
 const BOOTH2D = () => flat.gy, BX2 = X0 - 3.6;
+// the food truck stands on the plaza strip where its front would be / 푸드 트럭은 광장 띠에서 앞면이 올 자리에 선다
+const TRUCK2D = () => flat.gy + 20 + (TRUCK.z + TRUCK.d / 2 - Z1) / (PLAZA_Z - Z1) * 58;
+// bees are drawn larger than the building in 2D, so the truck is too, a little to the right; its cook and the bees
+// at its hatch stand where it is drawn / 2D 에서 벌은 건물보다 크게 그리므로 트럭도 키우고 조금 오른쪽에 둔다.
+// 요리사와 판매창 앞 벌은 그려진 트럭에 맞춰 선다
+const T2 = { x: 8.6, s: 1.5 }, tx2 = x => sxOf(T2.x) + (x - TRUCK.x) * flat.k * T2.s;
 // where a bee stands on the picture, before spreading / 벌이 그림에서 설 자리 (벌리기 전)
 function place2d(b) {
-  // the manager at his counter stands in the booth's window / 창구의 관리소장은 관리사무실 창 안에 선다
+  // the cook stands in the truck's hatch / 요리사는 트럭 판매창에 선다
+  if (b === W.cook) return { x: tx2(TRUCK.x), y: TRUCK2D() - flat.k * .8 * T2.s * .75, row: 'plaza', z: 30 + TRUCK.z, s: .62 };
+  if (b.arrived && !b.legs.length && b.goal && (b.goal.kind === 'truck' || b.goal.kind === 'eat')) return { x: tx2(b.goal.x), y: TRUCK2D() + 8, row: 'plaza', z: 30 + b.goal.z, s: .92 };
+  // the manager at his counter stands in the booth's window / 창구의 관리소장은 관리사무소 창 안에 선다
   if (b === W.manager && b.arrived && b.goal && b.goal.key === 'seat') return { x: sxOf(BX2 - .4), y: BOOTH2D() - 3, row: 'plaza', z: 30 + BOOTH.z, s: .8 };
   const inside = b.riding || (b.floor >= 0 && b.pos.x > X0 - .2 && b.pos.x < X1 + .2 && b.pos.z > Z0 - .2 && b.pos.z < Z1 + .2);
   if (inside) return { x: sxOf(b.pos.x), y: syOf(b.y) - (b.riding ? 0 : back(b.pos.z) * flat.band * .22), row: b.riding ? 'lift' : b.floor, z: b.pos.z, s: 1 };
@@ -2472,7 +2677,7 @@ function place2d(b) {
 function flatFrame(t, dt) {
   const layer = $('#f-bees'); if (!layer) return;
   zoomStep(dt);
-  const all = [...bees.values()]; if (W.bartender) all.push(W.bartender); if (W.manager) all.push(W.manager);
+  const all = [...bees.values()]; if (W.bartender) all.push(W.bartender); if (W.manager) all.push(W.manager); if (W.cook && truckOpen()) all.push(W.cook);
   const size = flat.band * .52 / 100, rows = new Map();
   for (const b of all) {
     const p = place2d(b);
@@ -2508,10 +2713,20 @@ function flatFrame(t, dt) {
     }
     if (f.art !== art) {
       f.art = art; f.left = left;
-      f.el.innerHTML = BEE2D.pose[pose](b.s || b === W.manager ? look2d(b) : { tone: '#ffd34d', hair: 2, hairColor: '#2a1f1a', hat: '', glasses: false, shirt: '#2b2f36' }).replace('<svg ', `<svg class="p-${pose}" width="110" height="100" `);
+      f.el.innerHTML = BEE2D.pose[pose](b.s || b === W.manager || b === W.cook ? look2d(b) : { tone: '#ffd34d', hair: 2, hairColor: '#2a1f1a', hat: '', glasses: false, shirt: '#2b2f36' }).replace('<svg ', `<svg class="p-${pose}" width="110" height="100" `);
     }
     f.el.setAttribute('transform', f.left ? `translate(${f.x + 45 * f.s} ${f.y - 100 * f.s}) scale(${-f.s} ${f.s})` : `translate(${f.x - 45 * f.s} ${f.y - 100 * f.s}) scale(${f.s})`);
     f.el.style.opacity = focus === null || f.row === focus || f.row === 'lift' ? '' : '.3';
+  }
+  // the manager's view follows him as he walks; a drag or a zoom moves it from there / 관리소장 보기는 그가 걸으면 따라간다. 끌거나 확대하면 거기서부터
+  const m = W.manager && W.manager.f2;
+  if (view === 'booth' && m && !flat.mgr) zoomFocus(true);   // opened before he was drawn / 그가 그려지기 전에 열었다
+  else if (view === 'booth' && m && flat.follow) {
+    const was = clampView(flat.follow);
+    if (Math.abs(was.x - flat.to.x) > .5 || Math.abs(was.y - flat.to.y) > .5 || Math.abs(was.z - flat.to.z) > .001) flat.follow = { ...flat.to };
+    const dx = m.x - flat.mgr.x, dy = m.y - flat.mgr.y;
+    if (dx || dy) { flat.follow.x += dx; flat.follow.y += dy; zoomTo(flat.follow); }
+    flat.mgr = { x: m.x, y: m.y };
   }
   // further back first / 뒤에 있는 것부터
   const order = all.slice().sort((a, c) => a.f2.y - c.f2.y), sig = order.map(b => b.key).join();
@@ -2543,10 +2758,11 @@ function flatFrame(t, dt) {
       if (why) tags.push(`<g transform="translate(${f.x + 14 * iz} ${y - 22 * iz}) scale(${iz})" class="f-why" data-bee="${b.key}"><rect x="0" y="-18" width="${[...why.label].length * 9 + 34}" height="22" rx="8" fill="#fff" stroke="#e8890c" stroke-width="2"/><text x="8" y="-2.5">${why.icon} ${escape(why.label)}</text></g>`);
     }
     // what the manager says, over his head / 관리소장이 하는 말, 머리 위에
-    const M = W.manager;
-    if (M && M.f2 && M.sayObj && M.sayObj.visible) {
+    // and what a bee says at the food truck / 푸드 트럭 앞 벌이 하는 말도
+    const talk = [[W.manager, '#34507a'], [W.cook, '#d9534f'], ...[...bees.values()].filter(b => b.goal && (b.goal.kind === 'truck' || b.goal.kind === 'eat')).map(b => [b, '#e8890c'])];
+    for (const [M, ring] of talk) if (M && M.f2 && M.sayObj && M.sayObj.visible && (M !== W.cook || truckOpen())) {
       const text = M.sayEl.textContent, w = [...text].length * 8.4 + 22;
-      tags.push(`<g transform="translate(${M.f2.x} ${M.f2.y - 104 * M.f2.s - 8 * iz}) scale(${iz})" class="f-tag"><rect x="${-w / 2}" y="-17" width="${w}" height="22" rx="10" fill="#fff" stroke="#34507a" stroke-width="1.8"/><text x="0" y="-1.5" text-anchor="middle">${escape(text)}</text></g>`);
+      tags.push(`<g transform="translate(${M.f2.x} ${M.f2.y - 104 * M.f2.s - (M.s ? 32 : 8) * iz}) scale(${iz})" class="f-tag"><rect x="${-w / 2}" y="-17" width="${w}" height="22" rx="10" fill="#fff" stroke="${ring}" stroke-width="1.8"/><text x="0" y="-1.5" text-anchor="middle">${escape(text)}</text></g>`);
     }
     $('#f-tags').innerHTML = tags.join('');
     // the honey wall fills with today's honey / 꿀 벽이 오늘의 꿀만큼 찬다
@@ -2601,10 +2817,13 @@ function zoomBy(f, cx = innerWidth / 2, cy = innerHeight / 2, instant) {
 }
 // the whole building, or one floor filling the window left of the floor bar / 건물 전체, 또는 층 표시줄 왼쪽을 채우는 한 층
 function zoomFocus(instant) {
-  if (view === 'booth') {   // the management office on the plaza / 광장의 관리사무실
+  if (view === 'booth') {   // the manager, framed as at his counter wherever he is / 관리소장: 어디에 있든 창구에 있을 때처럼 담는다
+    const m = W.manager && W.manager.f2, dx = m ? m.x - sxOf(BX2 - .4) : 0, dy = m ? m.y - (BOOTH2D() - 3) : 0;
     const bar = innerWidth > 900 ? 250 : 0, x0 = sxOf(BX2 - 4), x1 = sxOf(BX2 + 6), y0 = BOOTH2D() - 90, y1 = BOOTH2D() + 40;
     const z = Math.min(2.4, (innerWidth - bar - 32) / (x1 - x0), (innerHeight - 150) / (y1 - y0));
-    return zoomTo({ z, x: (x0 + x1) / 2 - (innerWidth - bar) / 2 / z, y: (y0 + y1) / 2 - innerHeight / 2 / z }, instant);
+    flat.follow = { z, x: (x0 + x1) / 2 + dx - (innerWidth - bar) / 2 / z, y: (y0 + y1) / 2 + dy - innerHeight / 2 / z };
+    flat.mgr = m ? { x: m.x, y: m.y } : null;
+    return zoomTo(flat.follow, instant);
   }
   const F = focus !== null && W.floors[focus];
   if (!F) return zoomTo({ x: 0, y: 0, z: 1 }, instant);
@@ -2690,6 +2909,8 @@ function frame() {
     if (b.legs.length) step(b, dt); else b.moving = false;   // the last step left it set: walking on the spot / 마지막 걸음이 남긴 값: 제자리 걸음
     if (!b.legs.length && b.goal && !b.arrived) b.arrived = true;
     animate(b, t, dt);
+    // food stays upright whatever the arm does: undo the arm's turn / 팔이 어떻게 움직여도 음식은 똑바로: 팔의 회전을 되돌린다
+    if (b.food && b.food.visible) { const r = b.arms[1].rotation; b.food.rotation.set(-r.x, -r.y, -r.z, 'ZYX'); }
     const shown = b.riding ? focus === null || b.y <= focus * FH + .1 : floorShown(b.floor);
     b.g.visible = shown && dist < 700;   // too small to see from the planet / 행성에서는 너무 작다
     const st = b.s.state;
@@ -2711,6 +2932,7 @@ function frame() {
   for (const list of W.flames) if (list) list.forEach((f, k) => { f.scale.set(1, .8 + Math.sin(t * 9 + k * 2) * .2 + Math.sin(t * 13 + k) * .1, 1); });
   if (W.bartender) { const bt = W.bartender; animate(bt, t, dt); bt.g.visible = floorShown(bt.floor); }
   managerFrame(t, dt, dist);
+  truckFrame(t, dt);
   for (const F of W.floors) F.group.traverse(o => { if (o.isCSS2DObject && o.userData.floorLabel !== undefined) o.visible = focus === o.userData.floorLabel; });
   if (FLAT) flatFrame(t, dt); else { renderer.render(scene, camera); labels.render(scene, camera); }
   requestAnimationFrame(frame);
@@ -2725,13 +2947,13 @@ function pong(t) {   // the ball flies while both ends are taken / 양쪽에 다
 }
 
 document.querySelectorAll('[data-t]').forEach(el => { const [ko, en] = el.dataset.t.split('|'); el.textContent = tr(ko, en); });
-$('#hint').textContent = FLAT ? tr('벌을 누르면 그 창으로 · 휠: 확대 · 드래그: 옮기기 · 1~9: 층 · M: 관리사무실 · L: 목록 · Esc: 전체', 'Click a bee to open its window · wheel: zoom · drag: move · 1–9: floor · M: management · L: list · Esc: whole') : tr('드래그: 돌리기 · 오른쪽 드래그: 옮기기 · 휠: 확대 · 1~9: 층 · E: 층 펼치기 · H: 아파트 · M: 관리사무실 · L: 목록 · Esc: 전체', 'Drag: turn · right-drag: move · wheel: zoom · 1–9: floor · E: spread · H: residence · M: management · L: list · Esc: whole');
+$('#hint').textContent = FLAT ? tr('벌을 누르면 그 창으로 · 휠: 확대 · 드래그: 옮기기 · 1~9: 층 · M: 관리소장 · L: 목록 · Esc: 전체', 'Click a bee to open its window · wheel: zoom · drag: move · 1–9: floor · M: manager · L: list · Esc: whole') : tr('드래그: 돌리기 · 오른쪽 드래그: 옮기기 · 휠: 확대 · 1~9: 층 · E: 층 펼치기 · H: 아파트 · M: 관리소장 · L: 목록 · Esc: 전체', 'Drag: turn · right-drag: move · wheel: zoom · 1–9: floor · E: spread · H: residence · M: manager · L: list · Esc: whole');
 camera.position.set(52, 46, 64); controls.target.set(0, 5, 3);
 { const f = /[#&]f=(\d+)/.exec(location.hash); if (f) focus = +f[1]; }   // #f=1 opens on a floor / #f=1 은 그 층으로 연다
-if (/[#&]m(&|$)/.test(location.hash)) view = 'booth';   // #m opens on the management office / #m 은 관리사무실로 연다
+if (/[#&]m(&|$)/.test(location.hash)) view = 'booth';   // #m opens on the manager / #m 은 관리소장 보기로 연다
 ground(); daylight(); setInterval(daylight, 20000);
 await poll(); setInterval(poll, 1500);
 setDrawer(drawerOpen);
 document.querySelectorAll('[data-t]').forEach(el => { const [ko, en] = el.dataset.t.split('|'); el.textContent = tr(ko, en); });
-$('#hint').textContent = FLAT ? tr('벌을 누르면 그 창으로 · 휠: 확대 · 드래그: 옮기기 · 1~9: 층 · M: 관리사무실 · L: 목록 · Esc: 전체', 'Click a bee to open its window · wheel: zoom · drag: move · 1–9: floor · M: management · L: list · Esc: whole') : tr('드래그: 돌리기 · 오른쪽 드래그: 옮기기 · 휠: 확대 · 1~9: 층 · E: 층 펼치기 · H: 아파트 · M: 관리사무실 · L: 목록 · Esc: 전체', 'Drag: turn · right-drag: move · wheel: zoom · 1–9: floor · E: spread · H: residence · M: management · L: list · Esc: whole');
+$('#hint').textContent = FLAT ? tr('벌을 누르면 그 창으로 · 휠: 확대 · 드래그: 옮기기 · 1~9: 층 · M: 관리소장 · L: 목록 · Esc: 전체', 'Click a bee to open its window · wheel: zoom · drag: move · 1–9: floor · M: manager · L: list · Esc: whole') : tr('드래그: 돌리기 · 오른쪽 드래그: 옮기기 · 휠: 확대 · 1~9: 층 · E: 층 펼치기 · H: 아파트 · M: 관리소장 · L: 목록 · Esc: 전체', 'Drag: turn · right-drag: move · wheel: zoom · 1–9: floor · E: spread · H: residence · M: manager · L: list · Esc: whole');
 frame();

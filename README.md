@@ -235,8 +235,16 @@ a look of its own, at work in a glass office building in 3D:
   waves one off, runs up to a bee that has waited long and rings a hand bell by
   it, and reads the accounts' usage on the meter board out front: a lamp turns on
   the roof from 70% of a limit, and from 90% he gets on the phone. He sweeps the
-  snow, and walks the plaza with a torch at night. The **Management** button in the
-  floor bar (or `M`) takes you up close to his booth and follows him on his rounds.
+  snow, and walks the plaza with a torch at night. The **Manager** button in the
+  floor bar (or `M`) takes you up close to him, at his counter or on his rounds.
+- **The food truck.** Across the plaza from the management office stands the
+  "Buzz Bites" truck. It opens while the office works: a cook in a white hat
+  stands at the hatch and resting bees queue to buy something: a bee orders off
+  the menu, the cook hands it over, and the bee eats it by the truck (a waffle, a
+  hot dog, a pretzel or a honey lemonade). At night a string of bulbs and a red
+  lantern come on and the menu turns to late-night food for bees working late
+  (cup noodles, a chicken skewer, a sweet potato or citron tea). After hours or
+  in the rain the shutter is down.
 - **Moving around.** Drag to turn, right-drag to move, wheel to zoom; the walls
   facing you are cut away. The floor bar on the right lists the floors with how
   many bees work, wait and are done on each: click one (or `1`–`9`) to open it,
