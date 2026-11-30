@@ -920,7 +920,7 @@ function drawBoard(c, w, h, room) {
   });
 }
 const roleName = s => String(s.label || s.role || s.name || '').replace('★ ', '');
-const stateWord = st => ({ run: tr('일함', 'working'), wait: tr('기다림', 'waiting'), done: tr('끝남', 'done'), home: tr('퇴근', 'home') }[st] || tr('쉼', 'resting'));
+const stateWord = st => ({ run: tr('일함', 'working'), wait: tr('기다림', 'waiting'), shell: tr('셸 기다림', 'on a shell'), done: tr('끝남', 'done'), home: tr('퇴근', 'home') }[st] || tr('쉼', 'resting'));
 const escape = s => String(s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
 
 // ── home: the Hive Residence across the plaza, a honeycomb of flats, one per bee ─────────────────────────
@@ -1829,7 +1829,7 @@ function drawPop(t, dt) {
 
 // the list: sessions grouped by Mac, waiting first; a click goes to the window, hovering marks the bee
 // 목록: Mac 별 세션, 기다리는 것 먼저. 누르면 그 창으로, 올리면 벌을 표시한다
-const ORDER = { wait: 0, run: 1, done: 2, idle: 3, home: 4 };
+const ORDER = { wait: 0, run: 1, shell: 2, done: 3, idle: 4, home: 5 };
 let drawerOpen = false, TAB = 's';
 try { drawerOpen = localStorage.getItem('office-list') === '1'; } catch (e) { /* private window / 사생활 보호 창 */ }
 function setDrawer(open) {

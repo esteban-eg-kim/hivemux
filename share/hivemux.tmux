@@ -58,8 +58,10 @@ set -g status-right-length 160
 # 그다음, 다른 Mac 에서 붙은 터미널 (bin/hivemux-attach 가 @hivemux-remote-clients 에 적음)이면 이 Mac 의 이름
 set -g status-right "#{?@hivemux-nosave,,#(#{@hivemux-continuum-save})}#{E:@hivemux-board}#{?#{m:* #{client_name} *,#{@hivemux-remote-clients}},#[bg=#{?#{e|>:#{s/^.* #{client_name}=([0-9]+) .*$/\\1/:@hivemux-rtt},150},#d9822b,#7c4dff}#,fg=#ffffff#,bold] ⇄ #{?@hivemux-mac-name,#{@hivemux-mac-name},#h}#{?#{m:* #{client_name}=*,#{@hivemux-rtt}},#[nobold] #{s/^.* #{client_name}=([0-9]+) .*$/\\1/:@hivemux-rtt}ms,} #[default] ,}#{?client_prefix,#[bg=#f5a524 fg=#16181d bold] PREFIX #[default] ,}#{?@hivemux-account,#[fg=#c9a0ff]◉ #{@hivemux-account}#[default]  ,}#[fg=#626a78]%m-%d  %H:%M  "
 set -g window-status-separator ""
-set -g window-status-format "#[fg=#626a78] #I #[fg=#9aa3b2]#W#{?#{==:#{@claude_state},run}, #[fg=#6eb6ff]#{?@claude_spin,#{@claude_spin},⋯},}#{?#{==:#{@claude_state},wait}, #[fg=#ffb432]●,}#{?#{==:#{@claude_state},done}, #[fg=#50de96]✓,} "
-set -g window-status-current-format "#[bg=#2a2f3a,fg=#9aa3b2] #I #[fg=#e6e9ef,bold]#W#[nobold]#{?#{==:#{@claude_state},run}, #[fg=#6eb6ff]#{?@claude_spin,#{@claude_spin},⋯},}#{?#{==:#{@claude_state},wait}, #[fg=#ffb432]●,}#{?#{==:#{@claude_state},done}, #[fg=#50de96]✓,} #[default]"
+# a window whose Claude only waits on background shells (@claude_bg "0 <shells>", bin/hivemux-hook Stop): ◌, not the spinner
+# Claude 가 배경 셸만 기다리는 창 (@claude_bg "0 <셸 수>"): 스피너 대신 ◌
+set -g window-status-format "#[fg=#626a78] #I #[fg=#9aa3b2]#W#{?#{==:#{@claude_state},run}, #{?#{m:0 [1-9]*,#{@claude_bg}},#[fg=#8ca4c8]◌,#[fg=#6eb6ff]#{?@claude_spin,#{@claude_spin},⋯}},}#{?#{==:#{@claude_state},wait}, #[fg=#ffb432]●,}#{?#{==:#{@claude_state},done}, #[fg=#50de96]✓,} "
+set -g window-status-current-format "#[bg=#2a2f3a,fg=#9aa3b2] #I #[fg=#e6e9ef,bold]#W#[nobold]#{?#{==:#{@claude_state},run}, #{?#{m:0 [1-9]*,#{@claude_bg}},#[fg=#8ca4c8]◌,#[fg=#6eb6ff]#{?@claude_spin,#{@claude_spin},⋯}},}#{?#{==:#{@claude_state},wait}, #[fg=#ffb432]●,}#{?#{==:#{@claude_state},done}, #[fg=#50de96]✓,} #[default]"
 set -g pane-border-style "fg=#23262e"
 set -g pane-active-border-style "fg=#2c3039"
 set -g pane-border-lines single

@@ -80,7 +80,7 @@ IDLE_EXIT = 90               # seconds without a page asking before the server q
 US = "\x1f"
 FIELDS = ["pane_id", "session_name", "window_index", "window_name", "pane_title", "@claude_state", "@claude_state_at",
           "@claude_session", "@claude_title", "@claude_name", "@claude_agents", "@claude_plan", "pane_current_command",
-          "pane_index", "@claude_wait", "@claude_touched", "@hivemux-role", "@claude_ctx", "@hivemux-diet", "@hivemux-kickoff"]
+          "pane_index", "@claude_wait", "@claude_touched", "@hivemux-role", "@claude_ctx", "@hivemux-diet", "@hivemux-kickoff", "@claude_bg"]
 SHELLS = {"zsh", "bash", "fish", "sh", "dash", "tcsh", "ksh", "login"}
 SSH = shlex.split(os.environ.get("HIVEMUX_SSH") or "ssh")
 PATH = "PATH=/opt/homebrew/bin:/usr/local/bin:$PATH"
@@ -281,7 +281,7 @@ def snapshot():
             # a team role: its role, team, place in the flow and diet line (the office seats a team together)
             # 팀 역할: 역할, 팀, 흐름 순서, 다이어트 기준 (사무실은 팀을 모아 앉힌다)
             **team_of(p),
-            "state": p["@claude_state"], "at": int(p["@claude_state_at"]) if p["@claude_state_at"].isdigit() else 0,
+            "state": look(p), "at": int(p["@claude_state_at"]) if p["@claude_state_at"].isdigit() else 0,
             "agents": int(p["@claude_agents"]) if p["@claude_agents"].isdigit() else 0,
             "plan": bool(p["@claude_plan"]), "bee": p["bee"],
             "files": len([f for f in p["@claude_touched"].split(RS) if f]),
@@ -300,10 +300,19 @@ def snapshot():
     # (혼자 퇴근한 Claude 하나나 프로젝트 하나도. 나머지는 계속 일한다)
     out["letters"] = letters()
     out["limits"] = limits()
-    out["shift"] = sh = shift({p["bee"] for p in items if p["@claude_state"] in ("run", "wait")})
+    out["shift"] = sh = shift({p["bee"] for p in items if look(p) in ("run", "wait")})
     home = set(sh["home"])
     out["sessions"] = [x for x in out["sessions"] if x["bee"] not in home]
     return out
+
+
+def look(p):
+    """The state a bee shows: as the pane's, but a turn over with only background shells left (no subagents) is
+    "shell", not working: it rests and is not overtime (the sidebar's look_of)
+    벌이 보여 주는 상태: 칸의 것과 같되, 턴이 끝나고 배경 셸만 남았으면 (서브에이전트 없음) 일하는 것이 아니라
+    "shell": 쉬고, 야근도 아니다 (사이드바의 look_of)"""
+    agents, shells = ([int(x) for x in p.get("@claude_bg", "").split() if x.isdigit()] + [0, 0])[:2]
+    return "shell" if p["@claude_state"] == "run" and not agents and shells > 0 else p["@claude_state"]
 
 
 def shift_file():

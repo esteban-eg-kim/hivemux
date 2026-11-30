@@ -728,12 +728,18 @@ def sessions(folder):
 def panes(session):
     """The project's panes / 프로젝트의 칸"""
     fmt = "\t".join(["#{pane_id}", "#{window_name}", "#{@hivemux-role}", "#{@claude_session}", "#{pane_current_command}",
-                     "#{@claude_state}", "#{window_index}", "#{@hivemux-role-at}", "#{@claude_ctx}", "#{@hivemux-diet}", "#{@claude_state_at}"])
+                     "#{@claude_state}", "#{window_index}", "#{@hivemux-role-at}", "#{@claude_ctx}", "#{@hivemux-diet}", "#{@claude_state_at}", "#{@claude_bg}"])
     out = []
     for line in tmux("list-panes", "-s", "-t", f"={session}", "-F", fmt).splitlines():
         p = line.split("\t")
-        if len(p) == 11:
-            out.append(dict(zip(("pane", "window", "role", "sid", "cmd", "state", "index", "at", "ctx", "diet", "since"), p)))
+        if len(p) == 12:
+            d = dict(zip(("pane", "window", "role", "sid", "cmd", "state", "index", "at", "ctx", "diet", "since", "bg"), p))
+            # a turn over with only background shells left (no subagents) is "shell", not working (the sidebar's look_of)
+            # 턴이 끝나고 배경 셸만 남았으면 (서브에이전트 없음) 일하는 중이 아니라 "shell" (사이드바의 look_of)
+            agents, shells = ([int(x) for x in d.pop("bg").split() if x.isdigit()] + [0, 0])[:2]
+            if d["state"] == "run" and not agents and shells > 0:
+                d["state"] = "shell"
+            out.append(d)
     return out
 
 
@@ -1645,7 +1651,8 @@ def start_note(session, folder, team, role):
             out += ["", tr(f"나머지 {len(qs) - k}개는 questions.md 의 {rest}번째 줄부터", f"{len(qs) - k} more: questions.md from lines {rest}")]
             break
         out += ["", "### " + q["head"], q["body"]]
-    states = {"run": tr("일하는 중", "working"), "wait": tr("사용자를 기다림", "waiting for the user")}
+    states = {"run": tr("일하는 중", "working"), "wait": tr("사용자를 기다림", "waiting for the user"),
+              "shell": tr("배경 셸을 기다림", "waiting on a background shell")}
     by = {p["role"]: p for p in panes(session) if p["role"]}
     mates = [f"- {session}-{r['id']} ({label(r)}): " + (states.get(by[r["id"]]["state"], tr("쉬는 중", "resting")) if r["id"] in by else tr("꺼짐", "off"))
              for r in ranked(team) if r["id"] != role["id"]]

@@ -10,12 +10,12 @@
 # - counts subagents Claude is running on the pane (@claude_agents) and tasks finished today on the
 #   server (@hivemux-honey "<date> <count>") for the bee office (bin/hivemux-office), and writes it to the
 #   ledger under the bee that made it (bin/hivemux-bees, for the honey ranking); a turn that ends with
-#   subagents still running in the background, or a background shell Claude waits for, stays running
-#   (@claude_bg: "<subagents> <shells>")
+#   subagents still running in the background, or a background shell, stays running (@claude_bg:
+#   "<subagents> <shells>"; the sidebar shows shells apart, as "waiting on a shell")
 # - 칸에서 Claude 가 돌리는 서브에이전트 수(@claude_agents)와 오늘 이 서버에서 끝난 작업 수
 #   (@hivemux-honey "<날짜> <개수>")를 센다 -> 벌 사무실 (bin/hivemux-office). 그 꿀은 모은 벌 이름으로
 #   장부에도 적는다 (bin/hivemux-bees, 꿀 순위). 배경 서브에이전트가 아직 도는 채로 끝난 턴은 작업 중으로
-#   둔다. Claude 가 기다리는 배경 셸도 (@claude_bg: "<서브에이전트 수> <셸 수>")
+#   둔다. 배경 셸도 (@claude_bg: "<서브에이전트 수> <셸 수>". 사이드바는 셸을 "셸 기다림" 으로 따로 보여 준다)
 # - marks a pane whose Claude is in plan mode (@claude_plan) -> it plans in the bee office's meeting room
 # - 계획 모드인 Claude 의 칸을 표시 (@claude_plan) -> 벌 사무실 회의실에서 계획을 세운다
 # - records the folder Claude is working in now (@claude_pwd; a Bash cd moves it off @claude_cwd)
@@ -137,6 +137,18 @@ working() {
   local a; a="$(field agent_id)"
   [ -n "$a" ] && [ "$("$TMUX_BIN" show -pqv -t "$TMUX_PANE" @claude_state 2>/dev/null)" = wait ] &&
     [ "$("$TMUX_BIN" show -pqv -t "$TMUX_PANE" @claude_wait_by 2>/dev/null)" != "$a" ] && return
+  # the main Claude at work again (a shell it waited on ended, a message came): no longer only waiting on shells,
+  # and its time counts from now / 본 Claude 가 다시 일함 (기다리던 셸이 끝남, 메시지가 옴): 더는 셸만 기다리는
+  # 게 아니고, 시간은 지금부터
+  local bg; bg="$("$TMUX_BIN" show -pqv -t "$TMUX_PANE" @claude_bg 2>/dev/null)"
+  if [ -z "$a" ] && [ -n "$bg" ]; then
+    # it was only waiting on shells (the team's report counted it apart): working again from now
+    # 셸만 기다리고 있었다 (팀 리포트는 따로 셌다): 지금부터 다시 일한다
+    [ "${bg%% *}" = 0 ] && [ "$("$TMUX_BIN" show -pqv -t "$TMUX_PANE" @claude_state 2>/dev/null)" = run ] && teamlog states.log run
+    t set -pu -t "$TMUX_PANE" @claude_bg; t set -wu -t "$TMUX_PANE" @claude_bg
+    t set -pu -t "$TMUX_PANE" @claude_bg_what; t set -pu -t "$TMUX_PANE" @claude_bg_cpu
+    t set -p -t "$TMUX_PANE" @claude_state_at "$(date +%s)"; wake
+  fi
   state run
 }
 
@@ -370,29 +382,34 @@ case "$event" in
     pwd_
     mode_
     # Subagents still running in the background: Claude takes up their results by itself, so the work goes
-    # on. So does a background shell (a build, a data run, a retry loop): Claude picks up its end too. One that
-    # runs for good, such as a dev server or a watcher, does not count, unless Claude says it waits for it
-    # 배경에서 아직 도는 서브에이전트: Claude 가 그 결과를 받아 스스로 이어 가니 일은 계속된다. 배경 셸 (빌드,
-    # 데이터 수집, 다시 시도하는 반복) 도 끝나면 Claude 가 이어 간다. 개발 서버나 감시처럼 계속 도는 셸은 세지
-    # 않는다. Claude 가 기다린다고 말했으면 센다
-    SERVER='(^|[[:space:];&|(/:])((npm|pnpm|yarn|bun)( run| workspace [^ ]+)?( [a-z0-9:_-]+)? (dev|start|serve|preview|watch|local)(:[a-z0-9_-]+)?|vite|next (dev|start)|nuxt dev|astro dev|webpack|http[.]server|uvicorn|gunicorn|flask run|rails (s|server)|bootRun|docker[- ]compose up|tail -f|nodemon|live-server|serve|jupyter|ngrok|cloudflared|caddy run|php -S|hugo server|mkdocs serve|wrangler dev|redis-server|postgres|mongod)([[:space:];&|)]|$)|--watch'
-    # the wait has to name the shell's work (a test, a build, a server...): "기다리는 질문은 없습니다" or waiting on a
-    # teammate is not waiting on the shell / 기다림은 셸의 일 (테스트, 빌드, 서버...) 을 가리켜야 한다: "기다리는 질문은
-    # 없습니다" 나 팀원을 기다리는 것은 셸을 기다리는 게 아니다
-    WORK='(셸|명령|빌드|테스트|검사|서버|스크립트|수집|실행|설치|배포|shell|command|build|tests?|suite|server|script|job|run|install|deploy)'
-    WAITS="${WORK}[^.。]{0,24}(기다리|기다릴|끝나면|끝나는 대로|끝날 때까지|완료되면|돌아가는 동안|뜨면|올라오면)|wait(ing)? (for|until|on) (the |that |this |it|them)?[a-z -]{0,20}${WORK}|once (it|they|that|this|the [a-z ]+) (finish|complete|is done|are done)|when (it|they) (finish|complete)"
-    read -r bga bgs bgall < <(printf '%s' "$input" | "$JQ" -r --arg srv "$SERVER" '[.background_tasks[]? | select(.status == "running")] |
-      "\([.[] | select(.type == "subagent")] | length) \([.[] | select(.type == "shell" and ((.command // "") | test($srv; "i") | not))] | length) \([.[] | select(.type == "shell")] | length)"' 2>/dev/null)
-    bga="${bga:-0}"; bgs="${bgs:-0}"; bgall="${bgall:-0}"
-    [ "$bgs" -lt "$bgall" ] 2>/dev/null && field last_assistant_message | tail -c 600 |
-      grep -Eiq "$WAITS" && bgs="$bgall"
+    # on. A background shell too: whatever it is (a build, a data run, a wait loop, a dev server), Claude is
+    # told when it ends. Which of them still works is not guessed from its name here: the sidebar watches how
+    # much CPU they use (bin/hivemux_sidebar_view.py track_bg_shells) and shows "waiting on a shell" apart from
+    # working, with the shell and how long it has been quiet. @claude_bg_what: the first shell, to show
+    # 배경에서 아직 도는 서브에이전트: Claude 가 그 결과를 받아 스스로 이어 가니 일은 계속된다. 배경 셸도 (빌드,
+    # 데이터 수집, 기다리는 반복, 개발 서버, 무엇이든) 끝나면 Claude 가 알림을 받는다. 그중 무엇이 아직 일하는지는
+    # 여기서 이름으로 짐작하지 않는다: 사이드바가 CPU 를 얼마나 쓰는지 보고 (track_bg_shells) "셸 기다림" 을 작업 중과
+    # 따로, 그 셸과 조용한 지 얼마인지와 함께 보여 준다. @claude_bg_what: 보여 줄 첫 셸
+    read -r bga bgs < <(printf '%s' "$input" | "$JQ" -r '[.background_tasks[]? | select(.status == "running")] |
+      "\([.[] | select(.type == "subagent")] | length) \([.[] | select(.type == "shell")] | length)"' 2>/dev/null)
+    bga="${bga:-0}"; bgs="${bgs:-0}"
+    bgw="$(printf '%s' "$input" | "$JQ" -r '[.background_tasks[]? | select(.status == "running" and .type == "shell") |
+      (.description // .command // "")] | first // "" | gsub("[\t\n\r]+"; " ") | .[0:120]' 2>/dev/null)"
     agents "$bga"
     if [ "$bga" -gt 0 ] || [ "$bgs" -gt 0 ] 2>/dev/null; then
       # still "run", so state does not wake the sidebars: wake them for the new line ("waiting on 1 shell")
       # 여전히 "run" 이라 state 가 사이드바를 깨우지 않는다: 새 줄 ("셸 1개 기다리는 중") 을 위해 깨운다
-      t set -p -t "$TMUX_PANE" @claude_bg "$bga $bgs"; state run; wake
+      t set -p -t "$TMUX_PANE" @claude_bg "$bga $bgs"; t set -w -t "$TMUX_PANE" @claude_bg "$bga $bgs"
+      t set -p -t "$TMUX_PANE" @claude_bg_what "$bgw"; t set -pu -t "$TMUX_PANE" @claude_bg_cpu
+      # its time on the card counts from the turn's end / 카드의 시간은 턴이 끝난 때부터
+      t set -p -t "$TMUX_PANE" @claude_state_at "$(date +%s)"
+      state run; wake
+      # only shells left: not work in the team's report (state wrote nothing, it stays "run")
+      # 셸만 남음: 팀 리포트에서 일이 아니다 (state 는 "run" 그대로라 아무것도 적지 않았다)
+      [ "$bga" -eq 0 ] 2>/dev/null && teamlog states.log shell
     else
-      t set -pu -t "$TMUX_PANE" @claude_bg; state done
+      t set -pu -t "$TMUX_PANE" @claude_bg; t set -wu -t "$TMUX_PANE" @claude_bg
+      t set -pu -t "$TMUX_PANE" @claude_bg_what; t set -pu -t "$TMUX_PANE" @claude_bg_cpu; state done
     fi
     # Agent SDK (bin/hivemux-sdk): no diet nor names, they type into Claude Code's prompt
     # Agent SDK (bin/hivemux-sdk): 다이어트도 이름도 없다. Claude Code 입력창에 치는 것들이다
@@ -451,7 +468,8 @@ case "$event" in
     t set -pu -t "$TMUX_PANE" @claude_state_at
     t set -wu -t "$TMUX_PANE" @claude_state
     t set -pu -t "$TMUX_PANE" @claude_agents
-    t set -pu -t "$TMUX_PANE" @claude_bg
+    t set -pu -t "$TMUX_PANE" @claude_bg; t set -wu -t "$TMUX_PANE" @claude_bg
+    t set -pu -t "$TMUX_PANE" @claude_bg_what; t set -pu -t "$TMUX_PANE" @claude_bg_cpu
     t set -pu -t "$TMUX_PANE" @claude_pwd
     t set -pu -t "$TMUX_PANE" @claude_plan
     t set -pu -t "$TMUX_PANE" @claude_wait; t set -pu -t "$TMUX_PANE" @claude_wait_by

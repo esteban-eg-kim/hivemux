@@ -136,7 +136,8 @@ FIELDS = ["pane_id", "session_name", "window_index", "window_name", "@claude_sta
           "@claude_state_at", "@claude_session", "window_id", "pane_active", "pane_last",
           "window_active", "session_attached", "pane_title", "@claude_title", "@claude_name", "pane_current_command",
           "@hivemux-closing", "@claude_wait", "@claude_touched", "@claude_bg", "@claude_offwork", "pane_index",
-          "pane_tty", "pane_width", "pane_height", "@hivemux-rest", "@claude_ctx", "@hivemux-handoff", "@hivemux-rolename", "@hivemux-team", "@hivemux-roleorder", "pane_pid", "@hivemux-quiet"]
+          "pane_tty", "pane_width", "pane_height", "@hivemux-rest", "@claude_ctx", "@hivemux-handoff", "@hivemux-rolename", "@hivemux-team", "@hivemux-roleorder", "pane_pid", "@hivemux-quiet",
+          "@claude_bg_what", "@claude_bg_cpu"]
 # a shell in front means Claude has quit there (its SessionEnd hook comes a second or two later, or never)
 # 칸 앞에 셸이 있으면 그 Claude 는 끝났다 (SessionEnd 훅은 1~2초 늦게 오거나 안 온다)
 SHELLS = {"zsh", "bash", "fish", "sh", "dash", "tcsh", "ksh", "login"}
@@ -200,6 +201,7 @@ C = {
     "wait_bg": (45, 37, 21),
     "wait_hi": (64, 50, 24),
     "run_bg_sel":  (42, 66, 100),  # the drag and update badges / 끌기, 업데이트 배지
+    "shell":   (128, 150, 184),  # waiting on a background shell, not working / 배경 셸을 기다림, 작업 중 아님
     "done":    (100, 200, 150),
     "idle":    (98, 105, 117),
     "home":    (156, 147, 191),  # clocked out, at home (bin/hivemux-shift) / 퇴근해서 집에 감
@@ -212,13 +214,14 @@ C = {
     "star":    (226, 190, 110),  # the lead's star / 리드 별
     "remote":  (156, 147, 191),  # "viewed from another Mac" note (the status line's ⇄ badge) / 원격 화면 안내 (상태줄 ⇄ 표시)
 }
-STATE_TEXT = {"wait": tr("입력 필요", "needs input"), "run": tr("작업 중", "running"), "done": tr("완료", "done"), "idle": tr("대기", "idle"),
+STATE_TEXT = {"wait": tr("입력 필요", "needs input"), "run": tr("작업 중", "running"), "shell": tr("셸 기다림", "on a shell"),
+              "done": tr("완료", "done"), "idle": tr("대기", "idle"),
               "home": tr("퇴근 · 오른쪽 클릭으로 출근", "home · right-click to clock in")}
 # small marks that sit on the text line / 글자 줄에 앉는 작은 기호
-STATE_ICON = {"wait": "●", "run": "⋯", "done": "✓", "idle": "◦", "home": "◦"}
+STATE_ICON = {"wait": "●", "run": "⋯", "shell": "◌", "done": "✓", "idle": "◦", "home": "◦"}
 # the marks fuller, brighter than their state's text and bold: small and muted, they got lost in the line
 # 기호는 꽉 차게, 상태 글씨보다 밝고 굵게: 작고 흐려서 줄 안에 묻혔다
-MARK_COLOR = {"wait": (255, 180, 50), "run": (110, 182, 255), "done": (80, 222, 150)}
+MARK_COLOR = {"wait": (255, 180, 50), "run": (110, 182, 255), "shell": (140, 164, 200), "done": (80, 222, 150)}
 LOGO_BARS = [(90, 169, 255), (245, 165, 36), (62, 207, 142)]   # the logo's bars / 로고의 막대 (docs/logo)
 # Themes (@hivemux-theme, Settings; read when the sidebar starts). graphite: grey tiles, colour only for the states.
 # prism: the same layout in the colours of old, each project's tile in its own colour, brighter states
@@ -233,7 +236,7 @@ if THEME == "prism":
     C.update({"bg": (22, 24, 29), "text": (230, 233, 239), "text2": (154, 163, 178), "text3": (98, 106, 120),
               "run": (90, 169, 255), "wait": (245, 165, 36), "done": (62, 207, 142), "home": (132, 126, 206),
               "wait_hi": (88, 64, 18), "rule": (44, 48, 57), "card_hi": (42, 47, 58), "star": (250, 204, 21)})
-    MARK_COLOR = {"wait": (255, 176, 40), "run": (100, 178, 255), "done": (62, 220, 150)}
+    MARK_COLOR = {"wait": (255, 176, 40), "run": (100, 178, 255), "shell": (140, 164, 200), "done": (62, 220, 150)}
 
 
 def hue_of(name):
@@ -263,12 +266,26 @@ def state_line(p, st):
             return tr(f"에이전트 {a}개 · 셸 {sh}개 실행 중", f"{a} agent{'s' if a > 1 else ''}, {sh} shell{'s' if sh > 1 else ''} running")
         if a:
             return tr(f"에이전트 {a}개 실행 중", f"{a} agent" + ("s" if a > 1 else "") + " running")
-        return tr(f"셸 {sh}개 기다리는 중", f"waiting on {sh} shell" + ("s" if sh > 1 else ""))
+        return tr(f"셸 {sh}개 기다림", f"waiting on {sh} shell" + ("s" if sh > 1 else "")) + " · " + bg_text(p, int(time.time()))
     if st == "done":
         n = len([f for f in p.get("@claude_touched", "").split("\t") if f])
-        if n:
-            return STATE_TEXT[st] + tr(f" · 파일 {n}개", f" · {n} file" + ("s" if n > 1 else ""))
+        out = STATE_TEXT[st] + (tr(f" · 파일 {n}개", f" · {n} file" + ("s" if n > 1 else "")) if n else "")
+        # shells left that went quiet (track_bg_shells) / 조용해진 채 남은 셸
+        return out + (" · " + left_text(p) if p.get("@claude_bg_cpu") else "")
     return STATE_TEXT[st]
+
+
+def left_text(p):
+    """A done card's line about the shells left behind: "shell left · quiet 2h05 · npm run dev"
+    완료 카드의 남은 셸 줄: "남은 셸 · 조용함 2h05 · npm run dev" """
+    return tr("남은 셸 · ", "shell left · ") + bg_text(p, int(time.time()))
+
+
+def look_of(p):
+    """The state a card shows: as the pane's, but a turn over with only background shells left is "shell"
+    카드가 보여 주는 상태: 칸의 것과 같되, 턴이 끝나고 배경 셸만 남았으면 "shell" """
+    st = p["@claude_state"]
+    return "shell" if st == "run" and bg_only(p) else st if st in STATE_TEXT else "idle"
 
 FRAME = 0
 NOW_T = 0.0      # animation clock (seconds); motion is time-based so frame rate only changes smoothness
@@ -734,7 +751,8 @@ def render(items, current, w, h, cur_sess="", sessions=(), homes=()):
     L = lambda: Line(w, BG)
     lines, targets = [], {}
     n_wait = sum(1 for p in items if p["@claude_state"] == "wait")
-    n_run = sum(1 for p in items if p["@claude_state"] == "run")
+    n_run = sum(1 for p in items if look_of(p) == "run")
+    n_shell = sum(1 for p in items if look_of(p) == "shell")
 
     # Header: title + count
     # 머리: 제목 + 개수
@@ -747,12 +765,12 @@ def render(items, current, w, h, cur_sess="", sessions=(), homes=()):
     btn, OFFICE_BTN = tr(" 사무실 ", " office "), None
     x0 = w - 2 - width(btn)
     n_done = sum(1 for p in items if p["@claude_state"] == "done")
-    counts = [(n, st) for n, st in ((n_wait, "wait"), (n_run, "run"), (n_done, "done")) if n]
+    counts = [(n, st) for n, st in ((n_wait, "wait"), (n_run, "run"), (n_shell, "shell"), (n_done, "done")) if n]
     # narrowest: the marks against their counts, and if that does not fit beside the office button, no button
     # (it is in the right-click menu too) / 가장 좁으면 기호에 수를 붙이고, 그래도 사무실 버튼 옆에 안 들어가면
     # 버튼을 뺀다 (오른쪽 클릭 메뉴에도 있다)
-    forms = [({"wait": tr("입력 필요", "need input"), "run": tr("작업 중", "running"), "done": tr("완료", "done")}, "   ", " "),
-             ({"wait": tr("기다림", "wait"), "run": tr("작업", "run"), "done": tr("완료", "done")}, "  ", " "),
+    forms = [({"wait": tr("입력 필요", "need input"), "run": tr("작업 중", "running"), "shell": tr("셸 기다림", "on shells"), "done": tr("완료", "done")}, "   ", " "),
+             ({"wait": tr("기다림", "wait"), "run": tr("작업", "run"), "shell": tr("셸", "shell"), "done": tr("완료", "done")}, "  ", " "),
              ({}, "  ", " "), ({}, " ", "")]
     for with_btn in (True, False):
         room = (x0 - 2 if with_btn else w - 2) - hd.used()
@@ -843,20 +861,23 @@ def render(items, current, w, h, cur_sess="", sessions=(), homes=()):
         rank = lambda p: int(p.get("@hivemux-roleorder")) if str(p.get("@hivemux-roleorder", "")).isdigit() else 99
         members = sorted(members, key=lambda m: (0, rank(m[1])) if m[1].get("@hivemux-rolename") else (1, 0))
         team_name = next((m[1].get("@hivemux-team") for m in members if m[1].get("@hivemux-rolename")), "")
-        looks = {p["pane_id"]: p["@claude_state"] if p["@claude_state"] in STATE_TEXT else "idle" for _, p in members}
+        looks = {p["pane_id"]: look_of(p) for _, p in members}
         n_wait, n_run = sum(s == "wait" for s in looks.values()), sum(s == "run" for s in looks.values())
-        right = " ".join(t for t in (f"•{n_wait}" if n_wait else "", f"⋯{n_run}" if n_run else "") if t) or \
+        n_shell = sum(s == "shell" for s in looks.values())
+        right = " ".join(t for t in (f"•{n_wait}" if n_wait else "", f"⋯{n_run}" if n_run else "", f"◌{n_shell}" if n_shell else "") if t) or \
             (str(len(members)) if len(members) > 1 else "")
         hd = S(band).put(" ")
         if sess == cur_sess:            # the project you are in: hivemux's hexagon before it / 지금 프로젝트: 이름 앞에 육각형
             hd.put("⬢ ", LOGO_BARS[0], band)
         hd.put(sess, C["text"], band, bold=True, limit=cw - 1 - (width(right) + 2 if right else 0))
-        if n_wait or n_run:
+        if n_wait or n_run or n_shell:
             hd.fill(cw - 1 - width(right), band)
             if n_wait:
-                hd.put(f"•{n_wait}", C["wait"], band).put(" " if n_run else "", C["text3"], band)
+                hd.put(f"•{n_wait}", C["wait"], band).put(" " if n_run or n_shell else "", C["text3"], band)
             if n_run:
-                hd.put(f"⋯{n_run}", C["run"], band)
+                hd.put(f"⋯{n_run}", C["run"], band).put(" " if n_shell else "", C["text3"], band)
+            if n_shell:
+                hd.put(f"◌{n_shell}", C["shell"], band)
         elif right:
             hd.right(right, C["text3"], band, margin=1)
         head = [S(C["bg"]).put("▄" * cw, band), hd.fill(cw, band), S().put("▀" * cw, band)]
@@ -917,6 +938,11 @@ def render(items, current, w, h, cur_sess="", sessions=(), homes=()):
             if st == "wait":
                 lns.append(S().put(guide, guide_c).put("   " + state_line(dict(p, **{"@claude_offwork": ""}), st), C["wait"], bg,
                                                           limit=cw - 1).fill(cw, bg))
+            elif st == "shell":
+                # what it waits on and how that does: running, or quiet for how long / 무엇을 기다리고 그것이 어떤지
+                lns.append(S().put(guide, guide_c).put("   " + bg_text(p, now), C["shell"], bg, limit=cw - 1).fill(cw, bg))
+            elif st == "done" and not old and p.get("@claude_bg_cpu"):
+                lns.append(S().put(guide, guide_c).put("   " + left_text(p), C["text3"], bg, limit=cw - 1).fill(cw, bg))
             for x in lns:
                 if drag_src:
                     x.tint(fg=C["text3"])
@@ -1530,12 +1556,21 @@ def clear_interrupted(items, runs, now):
         set_state(p, "idle", now)
 
 
-# A server or a watcher runs for good: not something Claude waits on (the same list as the Stop hook in bin/hivemux-hook)
-# 서버나 감시는 계속 돈다: Claude 가 기다리는 것이 아니다 (bin/hivemux-hook 의 Stop 과 같은 목록)
-SERVER_RE = re.compile(r"(^|[\s;&|(/:])((npm|pnpm|yarn|bun)( run| workspace [^ ]+)?( [a-z0-9:_-]+)? (dev|start|serve|preview|watch|local)"
-                       r"|vite|next (dev|start)|nuxt dev|astro dev|webpack|http[.]server|uvicorn|gunicorn|flask run|rails (s|server)|bootRun"
-                       r"|docker[- ]compose up|tail -f|nodemon|live-server|serve|jupyter|ngrok|cloudflared|caddy run|php -S|hugo server"
-                       r"|mkdocs serve|wrangler dev|redis-server|postgres|mongod)([\s;&|)]|$)|--watch", re.I)
+# A background shell left when Claude's turn ended (a build, a data run, a wait loop, a dev server): Claude is told
+# when it ends, but what it is cannot be told from its name (a "serve-build.mjs" is a server, a test run starts
+# servers of its own). So the card says "waiting on a shell", apart from working, with the shell, and whether its
+# processes use the CPU: running while they did in the last BG_QUIET seconds, quiet (for how long) when not. Quiet
+# for BG_REST, Claude counts as done (it rests, the shell stays on its card): a dev server, or a wait that will not
+# end, no longer reads as work. @claude_bg_cpu "<cpu s>|<at>|<last busy>|<rested>" on the pane, so every sidebar
+# measures the same
+# Claude 의 턴이 끝날 때 남은 배경 셸 (빌드, 데이터 수집, 기다리는 반복, 개발 서버): 끝나면 Claude 가 알림을 받지만,
+# 무엇인지는 이름으로 알 수 없다 ("serve-build.mjs" 는 서버이고, 테스트 실행은 제 서버를 띄운다). 그래서 카드는
+# 작업 중과 따로 "셸 기다림" 이라고 그 셸과 함께 적고, 그 프로세스들이 CPU 를 쓰는지 본다: 최근 BG_QUIET 초 안에
+# 썼으면 도는 중, 아니면 조용함 (얼마나). BG_REST 동안 조용하면 Claude 는 끝난 것으로 친다 (쉰다, 셸은 카드에 남는다):
+# 개발 서버나 끝나지 않는 기다림이 더는 작업으로 보이지 않는다. @claude_bg_cpu "<CPU 초>|<잰 때>|<마지막 바쁨>|<쉼>"
+# 을 칸에 두어 사이드바마다 같게 잰다
+BG_QUIET, BG_REST = 300, 1800
+BG_BUSY = 0.02      # share of one core over a minute or more that counts as busy / 1분 이상 동안 코어 하나의 이 몫을 쓰면 바쁨
 # a Bash call of Claude Code: its shell sources the snapshot of your shell first / Claude Code 의 Bash 호출: 셸이 먼저 내 셸의 스냅숏을 읽는다
 SNAPSHOT = "/shell-snapshots/snapshot-"
 
@@ -1544,17 +1579,36 @@ def shell_command(args):
     """The command in a Bash call's shell: "... && eval '<command>' < /dev/null && pwd -P ..." / Bash 호출 셸 안의 명령"""
     cmd = args.split(" && eval '", 1)[-1]
     cmd = cmd.rsplit("' < /dev/null", 1)[0]
-    return cmd.replace("'\\''", "'")
+    return cmd.replace("'\\''", "'").replace("'\"'\"'", "'")
+
+
+def cpu_secs(t):
+    """ps's cputime ("1-02:03:04.5", "61:02.33", "0:04.87") in seconds / ps 의 CPU 시간을 초로"""
+    days, _, t = t.rpartition("-")
+    s = 0.0
+    for part in t.split(":"):
+        try:
+            s = s * 60 + float(part)
+        except ValueError:
+            return 0.0
+    return s + (int(days) * 86400 if days.isdigit() else 0)
 
 
 def bg_shells(items):
-    """{pane: (shells, shells that are not servers)}: the shells a pane's Claude runs, from one ps
-    {칸: (셸 수, 서버가 아닌 셸 수)}: 칸의 Claude 가 돌리는 셸. ps 한 번으로"""
-    kids = {}
-    for ln in subprocess.run(["ps", "-ax", "-o", "pid=,ppid=,comm=,args="], capture_output=True, text=True, errors="replace").stdout.splitlines():
-        f = ln.split(None, 3)
-        if len(f) >= 3:
-            kids.setdefault(f[1], []).append((f[0], f[2], f[3] if len(f) > 3 else ""))
+    """{pane: [(command, cpu seconds of it and everything it started)]}: the shells a pane's Claude runs, from one ps
+    {칸: [(명령, 그 셸과 그것이 띄운 모든 것의 CPU 초)]}: 칸의 Claude 가 돌리는 셸. ps 한 번으로"""
+    kids, cpu = {}, {}
+    # comm last but one: a name with spaces (an app's helper) only spoils args, not used for those
+    # comm 은 끝에서 둘째: 이름에 띄어쓰기가 있으면 (앱의 도우미) args 만 틀어지고, 그것은 쓰지 않는다
+    for ln in subprocess.run(["ps", "-ax", "-o", "pid=,ppid=,time=,comm=,args="], capture_output=True, text=True, errors="replace").stdout.splitlines():
+        f = ln.split(None, 4)
+        if len(f) >= 4:
+            kids.setdefault(f[1], []).append((f[0], f[3], f[4] if len(f) > 4 else ""))
+            cpu[f[0]] = cpu_secs(f[2])
+
+    def tree(pid, depth=0):
+        return cpu.get(pid, 0.0) + (sum(tree(k, depth + 1) for k, _, _ in kids.get(pid, [])) if depth < 30 else 0.0)
+
     out = {}
     for p in items:
         if not p.get("@claude_session") or not p.get("pane_pid"):
@@ -1564,21 +1618,80 @@ def bg_shells(items):
             (pid for k, _, _ in kids.get(p["pane_pid"], []) for pid, comm, _ in kids.get(k, []) if re.search(r"(^|/)(claude|node)$", comm)), None)
         if not claude:
             continue
-        sh = [a for _, _, a in kids.get(claude, []) if SNAPSHOT in a]
-        out[p["pane_id"]] = (len(sh), len([a for a in sh if not SERVER_RE.search(shell_command(a))]))
+        out[p["pane_id"]] = [(shell_command(a), tree(pid)) for pid, _, a in kids.get(claude, []) if SNAPSHOT in a]
     return out
 
 
+def bg_quiet(p, total, now, start):
+    """Seconds since the pane's shells last used the CPU (BG_BUSY over a minute or more), measuring as it goes;
+    first measured, they count as busy at start
+    칸의 셸들이 마지막으로 CPU 를 쓴 뒤 지난 초 (1분 이상 동안 BG_BUSY). 재면서 적는다. 처음 잴 때는 start 에 바빴다고 친다"""
+    f = p.get("@claude_bg_cpu", "").split("|")
+    try:
+        last, at, busy, rested = float(f[0]), float(f[1]), float(f[2]), f[3]
+    except (ValueError, IndexError):
+        last, at, busy, rested = total, now, start, ""
+    if total < last - 0.01:                                   # a process ended and took its time along / 끝난 프로세스가 제 시간을 가져갔다
+        last, at = total, now
+    elif now - at >= 60:
+        if (total - last) / (now - at) >= BG_BUSY:
+            busy = now
+        last, at = total, now
+    rec = f"{last:.2f}|{int(at)}|{int(busy)}|{rested}"
+    if rec != p.get("@claude_bg_cpu"):
+        set_bg(p, cpu=rec)
+    return now - busy
+
+
+def bg_rested(p):
+    return p.get("@claude_bg_cpu", "").endswith("|1")
+
+
+def set_bg(p, bg=None, what=None, cpu=None):
+    """Write the background marks on the pane (and @claude_bg on its window too, for the status line); "" unsets
+    배경 표시를 칸에 적는다 (@claude_bg 는 상태줄을 위해 창에도). "" 이면 지운다"""
+    pid = p["pane_id"]
+    for name, val, win in (("@claude_bg", bg, True), ("@claude_bg_what", what, False), ("@claude_bg_cpu", cpu, False)):
+        if val is None:
+            continue
+        if val:
+            tmux("set", "-p", "-t", pid, name, val)
+            win and tmux("set", "-w", "-t", pid, name, val)
+        else:
+            tmux("set", "-pu", "-t", pid, name)
+            win and tmux("set", "-wu", "-t", pid, name)
+        p[name] = val
+
+
+def bg_only(p):
+    """Claude's turn is over and only background shells are left (no subagents): "waiting on a shell", not working
+    Claude 의 턴은 끝났고 배경 셸만 남았다 (서브에이전트 없음): 작업 중이 아니라 "셸 기다림" """
+    agents, shells = ([int(x) for x in p.get("@claude_bg", "").split() if x.isdigit()] + [0, 0])[:2]
+    return p.get("@claude_state") == "run" and not agents and shells > 0
+
+
+def bg_text(p, now):
+    """How the shell does and what it is, for its card (how first: a narrow card cuts the end): "running · npm run
+    build", "quiet 3h05 · until grep …" / 카드에 적을 셸의 모습과 그 셸 (모습 먼저: 좁은 카드는 끝을 자른다):
+    "도는 중 · npm run build", "조용함 3h05 · until grep …" """
+    f = p.get("@claude_bg_cpu", "").split("|")
+    what = " ".join(p.get("@claude_bg_what", "").split())
+    if len(f) < 3 or not f[2].isdigit():
+        return what
+    q = now - int(f[2])
+    how = tr("도는 중", "running") if q < BG_QUIET else tr("조용함 ", "quiet ") + age(f[2], now)
+    return f"{how} · {what}" if what else how
+
+
 def track_bg_shells(items, runs, now):
-    """Background shells (a build, a data import) are Claude's work too: the pane says "waiting on 1 shell" until
-    they end. The Stop hook counts them when the turn ends, but a later turn (a message from another session) could
-    end without them, and when one ended because someone stopped it no hook came. So the shells under each pane's
-    Claude are counted here (every 3 s, ps): a pane at rest with a shell that is not a server goes back to waiting on
-    it; one waiting is done when none is left on two checks in a row. Background agents keep their own count.
-    배경 셸 (빌드, 데이터 가져오기) 도 Claude 의 일이다: 끝날 때까지 "셸 1개 기다리는 중". Stop 훅이 턴 끝에 세지만,
-    다음 턴 (다른 세션의 메시지) 이 셸 없이 끝나기도 했고, 누가 셸을 끄면 훅이 오지 않았다. 그래서 여기서 칸마다
-    Claude 아래의 셸을 센다 (3초마다, ps): 쉬는 칸에 서버 아닌 셸이 있으면 다시 그 셸을 기다리고, 기다리던 칸은
-    두 번 연속 셸이 없으면 끝난다. 배경 에이전트는 따로 센다."""
+    """Background shells are counted and measured here (every 3 s, one ps): the Stop hook counts them when a turn
+    ends, but a later turn (a message from another session) could end without them, and when one ended because
+    someone stopped it no hook came. A pane waiting on shells is done when none is left on two checks in a row, or
+    when they have been quiet for BG_REST; a pane just done goes back to waiting when its shells work. Background
+    agents keep their own count.
+    배경 셸은 여기서 세고 잰다 (3초마다, ps 한 번): Stop 훅이 턴 끝에 세지만, 다음 턴 (다른 세션의 메시지) 이 셸
+    없이 끝나기도 했고, 누가 셸을 끄면 훅이 오지 않았다. 셸을 기다리는 칸은 두 번 연속 셸이 없거나 BG_REST 동안
+    조용하면 끝난다. 막 끝난 칸은 그 셸이 일하면 다시 기다린다. 배경 에이전트는 따로 센다."""
     if now - runs.get("bg@", 0) < 3:
         return
     runs["bg@"] = now
@@ -1587,29 +1700,41 @@ def track_bg_shells(items, runs, now):
         pid, key = p["pane_id"], "bg:" + p["pane_id"]
         if pid not in live or p.get("@claude_offwork"):
             continue
-        n_all, n_work = live[pid]
+        sh = live[pid]
         agents, shells = ([int(x) for x in p.get("@claude_bg", "").split() if x.isdigit()] + [0, 0])[:2]
         st = p["@claude_state"]
+        if not sh:
+            if p.get("@claude_bg_cpu") or p.get("@claude_bg_what"):
+                set_bg(p, what="", cpu="")
+            if st == "run" and p.get("@claude_bg") and shells and not agents:
+                runs[key] = runs.get(key, 0) + 1
+                if runs[key] >= 2:
+                    del runs[key]
+                    set_bg(p, bg="")
+                    set_state(p, "done", now)
+            continue
+        runs.pop(key, None)
+        if not p.get("@claude_bg_what"):
+            # the command without the cd it starts with / 앞의 cd 를 뗀 명령
+            set_bg(p, what=" ".join(re.sub(r"^\s*cd\s+(\"[^\"]*\"|'[^']*'|\S+)\s*(&&|;)\s*", "", sh[0][0]).split())[:120])
+        # waiting on them: busy until now (the turn just ended); at rest: shells from before, not busy until seen to be
+        # 기다리는 중: 지금까지 바빴다 (턴이 막 끝남). 쉬는 중: 전부터 있던 셸이니 바쁜 것을 볼 때까지 바쁘지 않다
+        waiting = st == "run" and bool(p.get("@claude_bg"))
+        quiet = bg_quiet(p, sum(c for _, c in sh), now, now if waiting else now - BG_QUIET)
         if st == "run" and p.get("@claude_bg"):
-            if agents or not shells:
-                runs.pop(key, None)
+            if agents:
                 continue
-            if n_all:                   # (a server counts here when Claude said it waits for it) / (Claude 가 기다린다고 한 서버도 센다)
-                runs.pop(key, None)
-                if n_all != shells:
-                    tmux("set", "-p", "-t", pid, "@claude_bg", f"0 {n_all}")
-                    p["@claude_bg"] = f"0 {n_all}"
-                continue
-            runs[key] = runs.get(key, 0) + 1
-            if runs[key] < 2:
-                continue
-            del runs[key]
-            tmux("set", "-pu", "-t", pid, "@claude_bg")
-            p["@claude_bg"] = ""
-            set_state(p, "done", now)
-        elif st in ("done", "idle") and n_work:
-            tmux("set", "-p", "-t", pid, "@claude_bg", f"0 {n_work}")
-            p["@claude_bg"] = f"0 {n_work}"
+            if shells != len(sh):
+                set_bg(p, bg=f"0 {len(sh)}")
+            if quiet >= BG_REST:
+                set_bg(p, bg="", cpu=p["@claude_bg_cpu"].rsplit("|", 1)[0] + "|1")
+                set_state(p, "done", now)
+        # just done (a turn the hook saw end without them) and they work: still Claude's work. Later, a dev server
+        # busy for a while (pages opened) is not / 막 끝났고 (훅이 셸 없이 끝난 턴) 셸이 일한다: 아직 Claude 의 일이다.
+        # 나중에 잠깐 바빠진 개발 서버 (페이지를 염) 는 아니다
+        elif st == "done" and quiet < 60 and not bg_rested(p) and p.get("@claude_state_at", "").isdigit() \
+                and now - int(p["@claude_state_at"]) < BG_QUIET:
+            set_bg(p, bg=f"0 {len(sh)}")
             set_state(p, "run", now)
 
 
@@ -1663,7 +1788,14 @@ def notify_changes(items, seen, sent, now, emit):
             continue
         sent[pid] = (st, now)
         clean = lambda s: re.sub(r"[\x00-\x1f\x7f;]", " ", s).strip()
-        osc = "\x1b]777;notify;%s;%s\x07" % (clean(task_name(p)), clean(f"{p['session_name']} · {STATE_TEXT[st]}"))
+        body = f"{p['session_name']} · {STATE_TEXT[st]}"
+        if st == "done" and bg_rested(p):
+            # done because its shells were quiet for BG_REST, not because Claude said so: say that, and which shell
+            # Claude 가 끝낸 것이 아니라 셸이 BG_REST 동안 조용해서 완료: 그렇다고, 어떤 셸인지 적는다
+            what = " ".join(p.get("@claude_bg_what", "").split())
+            body += tr(f" · 셸이 {BG_REST // 60}분 동안 조용함", f" · shell quiet for {BG_REST // 60} min")
+            body += f" · {what[:40]}{'…' if len(what) > 40 else ''}" if what else ""
+        osc = "\x1b]777;notify;%s;%s\x07" % (clean(task_name(p)), clean(body))
         # tmux passthrough: ESC doubled inside / tmux 패스스루: 안의 ESC 는 두 번
         sys.stdout.write("\x1bPtmux;" + osc.replace("\x1b", "\x1b\x1b") + "\x1b\\")
         sys.stdout.flush()
@@ -1979,7 +2111,7 @@ def main():
                     except BlockingIOError:
                         pass
                 continue
-            animating = visible and ANIM and any(p["@claude_state"] == "run" for p in items)
+            animating = visible and ANIM and any(look_of(p) == "run" for p in items)
             # drawn between changes: the cells that move only (Motion) / 바뀐 것이 없는 동안: 움직이는 칸만 (Motion)
             if not dirty and got is None and prev is not None and not (woke or resized[0] or MENU or DRAG or scrolled or PENDING):
                 moves = motion.frame(time.time()) if animating else ""
@@ -1997,7 +2129,7 @@ def main():
             # 2 steps/s: each one is a tmux call and draws the whole status line again
             # 초당 2번: 한 번마다 tmux 를 부르고 상태줄 전체를 다시 그린다
             if visible:
-                spin = SPIN[int(NOW_T * 2) % len(SPIN)] if animating and not REMOTE_ON and any(p["@claude_state"] == "run" for p in items) else ""
+                spin = SPIN[int(NOW_T * 2) % len(SPIN)] if animating and not REMOTE_ON and any(look_of(p) == "run" for p in items) else ""
                 if spin != last_spin:
                     later.put(lambda spin=spin: tmux("set", *(("-g", "@claude_spin", spin) if spin else ("-gu", "@claude_spin")), ";", "refresh-client", "-S"))
                     last_spin = spin

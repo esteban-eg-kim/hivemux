@@ -47,7 +47,9 @@ Everything, by version: [CHANGELOG](CHANGELOG.md) or
 
 - **One board for every session.** A grey tile per project under its name, a
   line per Claude with its state and elapsed time. A running one spins, a
-  waiting one turns amber with why it waits under it, and the one you are in is
+  waiting one turns amber with why it waits under it, one whose turn is over but
+  has a background shell left shows ◌ with the shell and whether it still works
+  (running, or quiet for how long), and the one you are in is
   lighter and bold; the project you are in has a blue ⬢ before its name. The head
   counts the Claudes and how many need input, work and just finished. Two themes in
   Settings: Graphite (grey tiles) and Prism (each project in its own colour).
