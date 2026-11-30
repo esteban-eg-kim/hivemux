@@ -1143,6 +1143,13 @@ def serve():
         except OSError:
             state = ping(port)
             if state == "ours":     # another server of ours already runs / 이미 우리 서버가 있다
+                # its port written again: the file can name another one (a server since gone, started on another
+                # port with HIVEMUX_OFFICE_PORT), and then every open found no server, started one that ended here,
+                # and gave up ("the server did not start") / 그 포트를 다시 적는다: 파일이 다른 포트 (HIVEMUX_OFFICE_PORT
+                # 로 다른 포트에 띄웠다 사라진 서버) 를 가리킬 수 있고, 그러면 열 때마다 서버가 없다고 보고 띄운 것이
+                # 여기서 끝나 포기했다 ("the server did not start")
+                with open(PORT_FILE, "w") as f:
+                    f.write(str(port))
                 return
             if state == "old":      # left from before an upgrade: take its place / 업그레이드 전 서버: 자리를 넘겨받는다
                 stop_old(port)

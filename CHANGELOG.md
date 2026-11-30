@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Window names: a window with no name of its own now shows "claude" while Claude runs in it, like the others. The API
+  terminal showed "python3.12" (it is a python program), and scrolling showed "[tmux]". When Claude ends and the shell
+  is back, the name follows the shell again.
+- Bee office: it could stop opening ("… returned 1") once its port file named a port no server listened on (one
+  started on another port and gone since): each open started a server that saw the running one and quit, and gave up.
+  That one now writes its port back, so the office opens again.
 - Rename task, rename project, new Claude: erasing the name with Backspace no longer moves the cursor up out of the
   input line. The colour of the › before it was counted as 30 letters, so the line editor thought the line wrapped.
 - Popups in a narrow window: a row longer than the popup no longer runs over into the next one. What you type (the

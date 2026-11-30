@@ -67,8 +67,9 @@ set -g pane-active-border-style "fg=#2c3039"
 set -g pane-border-lines single
 set -g message-style "bg=#2a2f3a,fg=#e6e9ef"
 set -g mode-style "bg=#2a2f3a,fg=#e6e9ef"
-# window name ignores the sidebar pane (otherwise it becomes "Python")
-set -g automatic-rename-format "#{?#{==:#{pane_title},hivemux-sidebar},#{window_name},#{?pane_in_mode,[tmux],#{pane_current_command}}#{?pane_dead,[dead],}}"
+# window name ignores the sidebar pane (otherwise it becomes "Python"); a pane running Claude is "claude"
+# (the API terminal is a python program, and scrolling would show [tmux])
+set -g automatic-rename-format "#{?#{==:#{pane_title},hivemux-sidebar},#{window_name},#{?@claude_state,claude,#{?pane_in_mode,[tmux],#{pane_current_command}}}#{?pane_dead,[dead],}}"
 
 # ── Sidebar ──────────────────────────────────────────────────────────────
 # width: saved when you drag the grip/border; 32 columns when nothing is saved
