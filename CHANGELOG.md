@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Teams: on a project that runs on an API key, the team assistant answered with the API terminal's screen and its
+  own instructions, broken up, instead of an answer: its question opened the terminal. A question asked once
+  (`claude -p`) now goes to the key without a terminal and only the answer comes back. The team summary asks the
+  same way.
+- API terminal: a new conversation (a team role on an API key project, a new pane) had no conversation id on its
+  pane, so the sidebar did not list it (a team started there did not show) and a restart began afresh. It takes its
+  own id from the start and a restart goes on with it.
+- API terminal: after the pane changed size (another screen, a wider or narrower window), the prompt could be drawn
+  at the top with bits of the spinner ("3 6 9 24") left among the lines, and the prompt's rows went up into the
+  history: tmux rewraps the screen to the new width, so the old prompt was no longer where it was erased. On a resize
+  it now starts from an empty screen, as Claude Code does, prints the last lines again at the new width and puts the
+  prompt under them.
+- API terminal: a team role's advisor (`--settings {"advisorModel": …}`) was dropped; it is passed on now.
 - Bee office: bees in the pool swim. They lie in the water with their heads out and swim the crawl, lengths up and
   down a lane of their own, turning at the wall; on the way in and out too. Before, they stood up in the water and
   went round in a small circle, as if walking. In 2D the swimmers go up and down the pool too.

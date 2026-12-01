@@ -1209,6 +1209,8 @@ class Pinned:
 
     def __init__(self):
         self.rows, self.on, self.row, self.n = 0, False, 0, self.INPUT
+        # the last lines printed, to print again on a resize (below) / 마지막에 찍은 줄. 크기가 바뀌면 다시 찍는다 (아래)
+        self.past = __import__("collections").deque(maxlen=500)
         self.want = lambda: 1       # the rows the input takes now (set by run) / 지금 입력이 차지하는 줄 수 (run 이 정한다)
 
     @property
@@ -1263,6 +1265,7 @@ class Pinned:
         if self.on:
             sys.__stdout__.write("\x1b[r\x1b[H\x1b[2J")
             self.row = 0
+            self.past.clear()
             self.place()
 
     def __enter__(self):
@@ -1284,8 +1287,12 @@ class Pinned:
         if not self.on:
             print(plain(str(text)) if not sys.__stdout__.isatty() else text, flush=True)
             return
+        self.past.extend(str(text).split("\n"))
+        self.write(str(text).split("\n"))
+
+    def write(self, lines):
         bottom, w, buf = self.rows - self.N, cols(), "\x1b7"
-        for ln in str(text).split("\n"):
+        for ln in lines:
             if self.row < bottom:          # still room under what is there / 아직 아래에 자리가 있다
                 buf += f"\x1b[{self.row + 1};1H{ln}{RST}"
                 self.row = min(bottom, self.row + max(1, -(-vis(ln) // w)))
@@ -1293,6 +1300,33 @@ class Pinned:
                 buf += f"\x1b[{bottom};1H\r\n{ln}{RST}"
         sys.__stdout__.write(buf + "\x1b8")
         sys.__stdout__.flush()
+
+    def again(self):
+        """A resize, as Claude Code's: an empty screen, the last lines printed again at the new width and the region
+        and prompt placed under them. tmux rewraps what is on screen to the new width, so the prompt's rows (a rule as
+        wide as the old pane became two rows) were no longer where the prompt thought, and erasing it left pieces of it
+        in the output: a prompt drawn at the top, bits of the spinner ("3 6 9 24") among the lines
+        크기 바꿈 (Claude Code 처럼): 빈 화면에 마지막 줄을 새 폭으로 다시 찍고, 그 아래에 영역과 입력창을 놓는다. tmux 는
+        화면의 줄을 새 폭으로 다시 감아서, 입력창 줄 (옛 폭만큼 긴 선은 두 줄이 됐다) 이 입력창이 아는 자리에 없었고,
+        그것을 지우면 조각이 출력에 남았다: 맨 위에 그려진 입력창, 줄 사이의 스피너 조각 ("3 6 9 24")"""
+        rows = self.lines()
+        room = rows - (5 + max(self.INPUT, min(self.want(), max(self.INPUT, rows // 2 - 5))))
+        w, tail, left = cols(), [], room
+        for ln in reversed(self.past):
+            left -= max(1, -(-vis(ln) // w))
+            if left < 0:
+                break
+            tail.append(ln)
+        # erased row by row when what was printed fills the screen again: tmux keeps a cleared screen in its history,
+        # and every resize left a copy of the screen and its prompt there. With too little to fill it (just started,
+        # the lines before are another process's) it is cleared that way, so they stay in the history
+        # 찍은 줄로 화면이 다시 차면 줄마다 지운다: tmux 는 지운 화면을 기록에 남겨서, 크기를 바꿀 때마다 화면과 입력창
+        # 한 벌이 거기 쌓였다. 채우기에 모자라면 (막 시작함, 앞 줄은 다른 프로세스의 것) 그렇게 지워 기록에 남긴다
+        wipe = "".join(f"\x1b[{r};1H\x1b[2K" for r in range(1, rows + 1)) if left < 0 else "\x1b[H\x1b[2J"
+        sys.__stdout__.write("\x1b[r" + wipe)
+        self.row = 0
+        self.place()
+        self.write(tail[::-1])
 
     def follow(self, app):
         """A resize: erase the prompt, place the region and the prompt again, draw it there
@@ -1302,16 +1336,10 @@ class Pinned:
         def on_resize():
             if not self.on:
                 return orig()
-            app.renderer.erase(leave_alternate_screen=False)
-            # a full region stays full: a taller pane pulls lines back out of tmux's history and what was at the
-            # bottom moves down with it, a shorter one pushes the top into history. Kept where it was, the next line
-            # went in among the old ones, above the end
-            # 꽉 찬 영역은 꽉 찬 채로: 칸이 길어지면 tmux 가 기록에서 줄을 다시 끌어내려 맨 아래 내용도 따라 내려가고,
-            # 짧아지면 위를 기록으로 올린다. 예전 자리로 두면 다음 줄이 끝이 아니라 옛 출력 사이에 찍혔다
-            full = self.rows and self.row >= self.rows - self.N
-            self.place()
-            if full:
-                self.row = self.rows - self.N
+            # drawn again from an empty screen (again()): where tmux put the old lines and the old prompt is not
+            # known after it rewraps them / 빈 화면에서 다시 그린다 (again()): tmux 가 다시 감은 뒤에는 옛 줄과 옛
+            # 입력창이 어디 있는지 알 수 없다
+            self.again()
             app.renderer.reset()
             # as its own resize does: until the terminal says where the cursor is, the rows under the input
             # (the rule and the mode) are not drawn / 원래 크기 바꿈처럼: 터미널이 커서 자리를 알려 주기 전에는
@@ -1355,6 +1383,13 @@ async def run(argv):
         settle(sid)     # back here after a way back: go on with the SDK conversation unless Claude Code answered
                         # 돌아갔다가 다시 옴: Claude Code 가 답하지 않았으면 SDK 대화를 이어 간다
     resume = [sdk_session(sid) if sid else ""]
+    # a new conversation (a team role, a new pane) has no Claude Code one: its own id goes on the pane from the start,
+    # or the sidebar did not list it and a restart began afresh. Its <id>.sdk names itself, so a resume finds it
+    # 새 대화 (팀 역할, 새 칸) 에는 Claude Code 대화가 없다: 처음부터 자기 id 를 칸에 적는다. 아니면 사이드바에 안
+    # 나오고 다시 띄우면 처음부터였다. <id>.sdk 가 자기를 가리켜 재개가 그것을 찾는다
+    own = [str(__import__("uuid").uuid4()) if not sid else ""]
+    if own[0] and pane:
+        tmux("set", "-p", "-t", pane, "@claude_session", own[0])
 
     # the name other sessions message it by: a team role's "<project>-<role>" (its teammates use it), else the
     # conversation's; without it the SDK session took a made-up one ("myapp-d1") and the team lost each other
@@ -1367,11 +1402,15 @@ async def run(argv):
 
     def options():
         r, resume[0] = resume[0], ""
-        return ClaudeAgentOptions(resume=r or None, extra_args={"name": peer} if peer else {},
+        first, own[0] = ("" if r else own[0]), ("" if not r else own[0])   # once, never with a resume / 한 번, 재개와는 함께 쓰지 않는다
+        return ClaudeAgentOptions(resume=r or None, extra_args={**({"name": peer} if peer else {}), **({"session-id": first} if first else {})},
             cwd=cwd, model=model[0] or None, effort=effort[0] or None, permission_mode=perm,
             disallowed_tools=[t.strip() for t in (vals.get("--disallowedTools") or vals.get("--disallowed-tools") or "").split(",") if t.strip()],
             system_prompt={"type": "preset", "preset": "claude_code", **({"append": append} if append else {})},
             setting_sources=["user", "project", "local"],
+            # a team role's advisor comes this way ({"advisorModel": …}, bin/hivemux-team); it was dropped
+            # 팀 역할의 어드바이저가 이렇게 온다 ({"advisorModel": …}, bin/hivemux-team). 버려지고 있었다
+            settings=vals.get("--settings") or None,
             env={"HIVEMUX_SDK": "1", "HIVEMUX_SDK_FOR": sid},
             # a big tool result (a file, an image) is one JSON line over the 1MB default
             # 큰 도구 결과 (파일, 이미지) 는 한 줄이 기본 1MB 를 넘는다
@@ -1843,6 +1882,15 @@ async def run(argv):
             # keep the conversation from its first message, so a break mid-turn still resumes it
             # 첫 메시지부터 대화를 잡아 둔다. 턴 중간에 끊겨도 이어 간다
             st["sdk_sid"] = getattr(m, "session_id", None) or (getattr(m, "data", None) or {}).get("session_id") or st.get("sdk_sid", "")
+            if not sid and st["sdk_sid"] and st["sdk_sid"] != st.get("own"):     # a new conversation: on the pane (above)
+                st["own"] = st["sdk_sid"]                                            # 새 대화: 칸에 (위)
+                if pane:
+                    tmux("set", "-p", "-t", pane, "@claude_session", st["own"])
+                try:
+                    with open(sdk_file(st["own"]), "w") as f:
+                        f.write(st["own"] + "\n")
+                except OSError:
+                    pass
             if isinstance(m, SystemMessage):
                 if m.subtype == "init" and (m.data or {}).get("model"):
                     st["model"] = model_name(m.data["model"])
@@ -2201,6 +2249,43 @@ async def run(argv):
         switch(argv, st.get("carry"))
 
 
+async def print_once(argv):
+    """claude -p on the key: one question (the last word, else stdin), the answer on stdout. The team assistant and
+    the team remark (bin/hivemux-team) ask this way; on an API key project it opened the terminal and the question
+    and the screen came back as the answer
+    키로 하는 claude -p: 질문 하나 (마지막 낱말, 없으면 stdin), 답은 stdout. 팀 도우미와 팀 한마디 (bin/hivemux-team)
+    가 이렇게 묻는다. API 키 프로젝트에서는 터미널이 떠서 질문과 화면이 답으로 돌아왔다"""
+    from claude_agent_sdk import ClaudeAgentOptions, query, AssistantMessage, ResultMessage, TextBlock
+    vals, bools, prompt = parse(argv)
+    if prompt is None:
+        prompt = sys.stdin.read()
+    if not prompt.strip():
+        print("hivemux-sdk -p: no prompt / 질문이 없습니다", file=sys.stderr)
+        return 1
+    append = vals.get("--append-system-prompt", "")
+    tools = [t.strip() for t in (vals.get("--disallowedTools") or vals.get("--disallowed-tools") or "").split(",") if t.strip()]
+    opts = ClaudeAgentOptions(cwd=os.getcwd(), model=vals.get("--model") or None, effort=vals.get("--effort") or None,
+        permission_mode=vals.get("--permission-mode") or "default", disallowed_tools=tools,
+        system_prompt={"type": "preset", "preset": "claude_code", **({"append": append} if append else {})},
+        setting_sources=["user", "project", "local"], settings=vals.get("--settings") or None, max_buffer_size=256 * 1024 * 1024,
+        extra_args={"no-session-persistence": None} if "--no-session-persistence" in bools else {})
+    key, text, err = os.environ.get("HIVEMUX_SDK_KEY_ACCOUNT", ""), "", ""
+    async for m in query(prompt=prompt, options=opts):
+        if isinstance(m, AssistantMessage) and getattr(m, "error", None):
+            err = (" ".join(b.text for b in m.content if isinstance(b, TextBlock)) or str(m.error)).strip()
+        elif isinstance(m, ResultMessage):
+            add_cost(key, m.total_cost_usd or 0.0, "")
+            if m.is_error:
+                err = err or str(m.result or m.subtype)
+            else:
+                text = m.result or ""
+    if err:
+        print(f"{key or 'API'}: {err}", file=sys.stderr)
+        return 1
+    print(text)
+    return 0
+
+
 def main(argv):
     if argv[:1] == ["install"]:
         install()
@@ -2217,6 +2302,8 @@ def main(argv):
         os.environ["HIVEMUX_SDK_IN_VENV"] = "1"
         os.execv(py, [py, os.path.realpath(__file__), *argv])
     import anyio
+    if {"-p", "--print"} & set(parse(argv)[1]):     # asked once, not a terminal / 한 번 묻기: 터미널이 아니다
+        sys.exit(anyio.run(print_once, argv))
     try:
         anyio.run(run, argv)
     except KeyboardInterrupt:
