@@ -242,6 +242,10 @@ body { background: var(--bg); color: var(--fg); font: 14px/1.45 var(--f-body); }
 #flat .f-bee .p-beer .fa, #flat .f-bee .p-phone .fa { transform-box: view-box; transform-origin: 53px 61px; animation: sip 3s ease-in-out infinite; }
 #flat .f-bee .p-waiting .af { animation: ask 1.2s ease-in-out infinite; }
 #flat .f-bee .p-pong .ball { animation: ball .7s ease-in-out infinite alternate; }
+#flat .f-bee .p-swim .fa { transform-box: view-box; transform-origin: 53px 62px; animation: stroke 1.1s linear infinite; }
+#flat .f-bee .p-swim .bd { animation: paddle 1.1s ease-in-out infinite alternate; }
+@keyframes stroke { to { transform: rotate(-360deg); } }
+@keyframes paddle { to { transform: translateY(2px); } }
 #flat .f-bee .p-sleeping .wg, #flat .f-bee .p-sleeping .bd { animation: none; }
 #flat .f-bee .zz { animation: zz 2.4s ease-in-out infinite; }
 #flat .f-cloud { animation: drift 40s ease-in-out infinite alternate; }

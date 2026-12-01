@@ -217,7 +217,7 @@ a look of its own, at work in a glass office building in 3D:
 - **The building.** A lobby with the cafe, the lounge, ping-pong and the honey
   wall, opening onto the plaza; work floors with a desk island per project, a
   meeting room and the boss's office; team floors with a glass room per team
-  (see [Teams](#teams)); a rooftop with a pool, a hot tub, a pub and a fire pit;
+  (see [Teams](#teams)); a rooftop with a pool to swim lengths in, a bubbling hot tub, a pub and a fire pit;
   and across the plaza the Hive Residence, a flat for every bee. A glass lift
   carries the bees between floors.
 - **Working** bees type at their desks (their screens scroll code) while their
@@ -243,7 +243,9 @@ a look of its own, at work in a glass office building in 3D:
   the menu, the cook hands it over, and the bee eats it by the truck (a waffle, a
   hot dog, a pretzel or a honey lemonade). At night a string of bulbs and a red
   lantern come on and the menu turns to late-night food for bees working late
-  (cup noodles, a chicken skewer, a sweet potato or citron tea). After hours or
+  (cup noodles, a chicken skewer, a sweet potato or citron tea). The cooks work
+  in shifts: at nightfall the night cook in a dark hat walks up to the truck's
+  side and takes over, and in the morning the day cook comes back. After hours or
   in the rain the shutter is down.
 - **Moving around.** Drag to turn, right-drag to move, wheel to zoom; the walls
   facing you are cut away. The floor bar on the right lists the floors with how

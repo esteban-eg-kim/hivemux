@@ -342,6 +342,28 @@ function shaft(fl, y, h, lid) {
   if (lid) { put(fl, boxG(x1 - x0, .05, z1 - z0), C.glassIn, 0, y + h, cz, { cast: false }).renderOrder = 2; for (const z of [z0, z1]) block(fl, x1 - x0, .04, .04, C.mullion, 0, y + h, z, { cast: false }); }
 }
 
+// the slab and its floor; above the lobby, open where the lift shaft goes through, so the car is seen rising
+// through the floors and not through a solid floor. The edges sit under the shaft's glass
+// 슬래브와 바닥. 로비 위로는 엘리베이터 통로 자리가 뚫려 있어 칸이 막힌 바닥이 아니라 층 사이로 오르내린다.
+// 뚫린 가장자리는 통로 유리 아래에 숨는다
+const HOLE = { x0: -1.28, x1: 1.28, z0: -9.88, z1: -5.67 };
+function slabAndFloor(fl, i, y, finish, hole) {
+  const sx0 = X0 - .25, sx1 = X1 + .25, sz0 = Z0 - .25, sz1 = Z1 + .25, H = HOLE;
+  const parts = hole ? [[sx0, H.x0, sz0, sz1], [H.x1, sx1, sz0, sz1], [H.x0, H.x1, sz0, H.z0], [H.x0, H.x1, H.z1, sz1]] : [[sx0, sx1, sz0, sz1]];
+  for (const [a, b, c, d] of parts) block(fl, b - a, .3, d - c, C.slab, (a + b) / 2, y - .3, (c + d) / 2).userData.floor = i;
+  const w = X1 - X0, h = Z1 - Z0;
+  const g = hole ? geo('floorHole', () => {
+    // laid flat as the plane is (rx -90°: its y is -z), and its texture laid as the plane's
+    // 평면처럼 눕힌다 (rx -90°: y 는 -z). 텍스처도 평면처럼
+    const sh = new THREE.Shape([new THREE.Vector2(-w / 2, -h / 2), new THREE.Vector2(w / 2, -h / 2), new THREE.Vector2(w / 2, h / 2), new THREE.Vector2(-w / 2, h / 2)]);
+    sh.holes.push(new THREE.Path([new THREE.Vector2(H.x0, -H.z1), new THREE.Vector2(H.x0, -H.z0), new THREE.Vector2(H.x1, -H.z0), new THREE.Vector2(H.x1, -H.z1)]));
+    const sg = new THREE.ShapeGeometry(sh), pos = sg.attributes.position, uv = sg.attributes.uv;
+    for (let k = 0; k < pos.count; k++) uv.setXY(k, pos.getX(k) / w + .5, pos.getY(k) / h + .5);
+    return sg;
+  }) : geo('floor', () => new THREE.PlaneGeometry(w, h));
+  put(fl, g, finish, 0, y + .005, 0, { rx: -Math.PI / 2, cast: false }).userData.floor = i;
+}
+
 // the outer skin of a floor: glass from slab to slab between mullions, so the whole building can be seen into
 // 층의 겉: 슬래브에서 슬래브까지 멀리언 사이 통유리. 건물 전체가 들여다보인다
 function skin(fl, y, entrance) {
@@ -390,9 +412,7 @@ function build(p) {
     for (const lx of [-8, 8]) { const l = new THREE.PointLight(0xfff0d8, 0, 30, 1); l.position.set(lx, y + FH - 1, 0); fl.add(l); W.lamps.push(l); }
     const grid = new Grid(X0 + .3, Z0 + .3, X1 - .3, kind === 'lobby' ? 25 : Z1 - .3); W.grids[i] = grid;
     // the slab, its floor, columns, the core with the glass lift / 슬래브, 바닥, 기둥, 유리 엘리베이터가 있는 코어
-    const slab = block(fl, X1 - X0 + .5, .3, Z1 - Z0 + .5, C.slab, 0, y - .3, 0); slab.userData.floor = i;
-    const finish = { lobby: C.stone, work: C.oak, team: C.teamFloor }[kind];
-    const fm = put(fl, geo('floor', () => new THREE.PlaneGeometry(X1 - X0, Z1 - Z0)), finish, 0, y + .005, 0, { rx: -Math.PI / 2, cast: false }); fm.userData.floor = i;
+    slabAndFloor(fl, i, y, { lobby: C.stone, work: C.oak, team: C.teamFloor }[kind], i > 0);
     for (const x of [X0 + .4, -5.4, 5.4, X1 - .4]) for (const z of [Z0 + .4, Z1 - .4]) block(fl, .45, FH, .45, C.concrete, x, y, z);
     shaft(fl, y, FH);
     const num = canvasTex(128, 64, c => { c.fillStyle = '#2b2f36'; c.fillRect(0, 0, 128, 64); c.fillStyle = '#fff'; c.font = '700 40px -apple-system, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(`${i + 1}F`, 64, 34); });
@@ -400,7 +420,7 @@ function build(p) {
     grid.block(CORE.x0, CORE.z0, CORE.x1, CORE.z1, .2);
     for (const x of [X0 + .4, -5.4, 5.4, X1 - .4]) for (const z of [Z0 + .4, Z1 - .4]) grid.block(x, z, x, z, .4);
     // ceiling lights / 천장 조명
-    for (let x = -12; x <= 12; x += 6) for (const z of [-7, -2.4, 2.4, 7]) block(ceil, 2.2, .04, .4, C.light, x, y + FH - .36, z, { cast: false });
+    for (let x = -12; x <= 12; x += 6) for (const z of [-7, -2.4, 2.4, 7]) if (x || z !== -7) block(ceil, 2.2, .04, .4, C.light, x, y + FH - .36, z, { cast: false });   // none in the shaft / 통로 안에는 없다
     const sides = skin(fl, y, kind === 'lobby');
     const F = { i, y, kind, group: fl, ceil, sides, grid, label: { lobby: tr('로비', 'Lobby'), work: tr('작업', 'Work'), team: tr('팀', 'Teams') }[kind] };
     W.floors.push(F);
@@ -444,14 +464,17 @@ const ROOF = {
   flame: new THREE.MeshBasicMaterial({ color: 0xff8a2a, transparent: true, opacity: .9 }),
   teak: mat(0x9a6a43, { roughness: .7 }), cushion: mat(0xf3ede2, { roughness: .95 }),
   glass: new THREE.MeshStandardMaterial({ color: 0xcfe6f0, roughness: .05, metalness: .2, transparent: true, opacity: .28, depthWrite: false, side: THREE.DoubleSide }),
+  rim: C.stone.clone(), well: new THREE.MeshStandardMaterial({ color: 0x8fd3e3, roughness: .35, side: THREE.DoubleSide }),
+  bubble: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .2, transparent: true, opacity: .75, depthWrite: false }),
+  steam: new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: .18, depthWrite: false }),
 };
+ROOF.rim.side = THREE.DoubleSide;
 function buildRoof(i) {
   const y = i * FH, fl = new THREE.Group(); fl.userData = { i, kind: 'roof' }; world.add(fl);
   const ceil = new THREE.Group(); ceil.userData.own = true; fl.add(ceil);
   const grid = new Grid(X0 + .3, Z0 + .3, X1 - .3, Z1 - .3); W.grids[i] = grid;
   const S = (kind, x, z, look, pose, extra) => W.spots.push({ floor: i, kind, x, z, look, pose, ...extra });
-  const slab = block(fl, X1 - X0 + .5, .3, Z1 - Z0 + .5, C.slab, 0, y - .3, 0); slab.userData.floor = i;
-  const fm = put(fl, geo('floor', () => new THREE.PlaneGeometry(X1 - X0, Z1 - Z0)), ROOF.deck, 0, y + .005, 0, { rx: -Math.PI / 2, cast: false }); fm.userData.floor = i;
+  slabAndFloor(fl, i, y, ROOF.deck, true);
   // the lift's head-house, with the name on top / 엘리베이터 탑, 위에 이름
   shaft(fl, y, FH, true);
   const sign = canvasTex(1024, 192, c => { c.clearRect(0, 0, 1024, 192); c.fillStyle = '#ffffff'; c.font = '800 140px ui-monospace, Menlo, monospace'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('hivemux', 512, 100); });
@@ -474,7 +497,9 @@ function buildRoof(i) {
   const water = put(fl, geo('water', () => new THREE.PlaneGeometry(pw, pd)), ROOF.water, px, y + .48, pz, { rx: -Math.PI / 2, cast: false }); water.userData.keep = true; water.renderOrder = 2;
   for (const sx of [-.25, .25]) { put(fl, cylG(.035, .035, 1.1, 8), C.steel, pool.x0 + 1.4 + sx, y + .75, pool.z1 + .05); }
   grid.block(pool.x0 - .35, pool.z0 - .35, pool.x1 + .35, pool.z1 + .35, .1);
-  for (const [x, z] of [[6, .8], [9.4, 3.6], [12.6, .6], [7.4, 3.9], [11.2, 2], [5.4, 3.4]]) S('pool', x, z, [1, 0], 'swim', { lap: true });
+  // a lane each, swum end to end (swimLap()) / 레인 하나씩, 끝에서 끝까지 (swimLap())
+  W.pool = { floor: i, ...pool };
+  for (const [x, z] of [[6, -.8], [9.4, 4.7], [12.6, .3], [7.4, 3.6], [11.2, 1.4], [5.4, 2.5]]) S('pool', x, z, [1, 0], 'swim', { lap: true });
   const towels = [0xe85d75, 0x4a7bd0, 0xf2c94c, 0x2fa37a, 0xf08a3c];
   [4.4, 6.8, 9.2, 11.6, 14].forEach((x, k) => {
     const L = new THREE.Group(); L.position.set(x, y, 7.9); fl.add(L);
@@ -487,10 +512,20 @@ function buildRoof(i) {
     put(fl, cylG(.035, .035, 2.4, 8), C.steel, x, y + 1.2, 8.6); put(fl, cylG(.15, .15, .05, 12), C.steel, x, y + .025, 8.6);
     put(fl, geo('umb', () => new THREE.ConeGeometry(1.35, .45, 16)), mat(c, { roughness: .85, flatShading: true }), x, y + 2.45, 8.6);
   }
-  // a hot tub at the back right / 뒤 오른쪽 자쿠지
-  put(fl, cylG(1.5, 1.6, .7, 32), C.stone, 10.5, y + .35, -6.8); const tub = put(fl, cylG(1.3, 1.3, .02, 32), ROOF.water, 10.5, y + .62, -6.8, { cast: false }); tub.userData.keep = true; tub.renderOrder = 2;
-  grid.block(10.5, -6.8, 10.5, -6.8, 1.6);
-  for (const a of [.3, 2.4, 4.4]) S('tub', 10.5 + Math.cos(a) * .7, -6.8 + Math.sin(a) * .7, [-Math.cos(a), -Math.sin(a)], 'swim', { sink: .1 });
+  // a hot tub at the back right: a stone rim round a tiled well, the water a hand below the rim, bubbling and, in the
+  // cold or the dark, steaming (roofWater())
+  // 뒤 오른쪽 자쿠지: 타일 우물을 두른 돌 테, 물은 테보다 한 뼘 아래. 보글거리고, 춥거나 어두우면 김이 난다 (roofWater())
+  const tx = 10.5, tz = -6.8;
+  put(fl, geo('tubOut', () => new THREE.CylinderGeometry(1.5, 1.6, .7, 32, 1, true)), ROOF.rim, tx, y + .35, tz);
+  put(fl, geo('tubIn', () => new THREE.CylinderGeometry(1.22, 1.22, .62, 32, 1, true)), ROOF.well, tx, y + .39, tz, { cast: false });
+  put(fl, geo('tubRim', () => new THREE.RingGeometry(1.22, 1.5, 32)), ROOF.rim, tx, y + .7, tz, { rx: -Math.PI / 2, cast: false });
+  put(fl, geo('tubBed', () => new THREE.CircleGeometry(1.22, 32)), ROOF.well, tx, y + .09, tz, { rx: -Math.PI / 2, cast: false });
+  const tub = put(fl, geo('tubWater', () => new THREE.CircleGeometry(1.22, 32)), ROOF.water, tx, y + .55, tz, { rx: -Math.PI / 2, cast: false }); tub.userData.keep = true; tub.renderOrder = 2;
+  W.tub = { floor: i, x: tx, z: tz, y: y + .55, bubbles: [], steam: [] };
+  for (let k = 0; k < 14; k++) { const o = put(fl, sphG(.035 + (k % 3) * .012, 8), ROOF.bubble, tx, y + .55, tz, { cast: false }); o.userData.keep = true; o.renderOrder = 3; W.tub.bubbles.push(o); }
+  for (let k = 0; k < 5; k++) { const o = put(fl, sphG(.35, 10), ROOF.steam, tx, y + .8, tz, { cast: false }); o.userData.keep = true; o.renderOrder = 4; W.tub.steam.push(o); }
+  grid.block(tx, tz, tx, tz, 1.6);
+  for (const a of [.3, 2.4, 4.4]) S('tub', tx + Math.cos(a) * .7, tz + Math.sin(a) * .7, [-Math.cos(a), -Math.sin(a)], 'swim', { sink: .1, soak: true });
   for (const [x, z] of [[14.6, -8.6], [14.6, -3.6], [6.2, -9]]) plant(fl, x, z, 1.3, y);
   // the pub under a pergola: a bar, stools, a back bar of bottles, high tables, string lights, a neon sign
   // 퍼걸러 아래 펍: 바, 스툴, 술병 선반, 높은 테이블, 줄전구, 네온 간판
@@ -874,10 +909,35 @@ function buildTruck(F, S) {
   // the box: closed below the hatch, the roof above it, walls round the cook. The counter is low enough that she shows
   // from the shoulders up, her hands on it; her hat just clears the roof
   // 짐칸: 창 아래는 막혔고 위는 지붕, 요리사 둘레는 벽. 판매대는 요리사가 어깨부터 보이고 손을 얹을 만큼 낮다. 모자는 지붕에 닿지 않는다
-  block(g, 3.0, .65, TRUCK.d, paint, x, .35, z, { r: .04 });
+  // It is hollow, a kitchen: a floor she stands on, a panel below the hatch, the walls and the roof
+  // 속은 비어 있는 부엌이다: 요리사가 서는 바닥, 창 아래 판, 벽과 지붕
+  block(g, 3.0, .08, TRUCK.d, inner, x, .3, z);                                                     // the floor / 바닥
+  block(g, 3.0, .62, .06, paint, x, .38, zf - .03);                                                 // the panel below the hatch / 창 아래 판
   block(g, 3.0, .2, TRUCK.d, paint, x, 2.08, z, { r: .04 });
-  block(g, 3.0, 1.08, .06, inner, x, 1.0, zb + .03);                                                // the back wall, inside / 안쪽 뒷벽
-  for (const ex of [x - 1.3, x + 1.3]) block(g, .4, 1.08, TRUCK.d, paint, ex, 1.0, z);              // either side of the hatch / 창 양옆
+  block(g, 3.0, 1.73, .06, paint, x, .35, zb + .03);                                                // the back wall / 뒷벽
+  block(g, 2.2, 1.7, .02, inner, x, .38, zb + .07, { cast: false });                                // lined inside / 안쪽 마감
+  for (const ex of [x - 1.3, x + 1.3]) block(g, .4, 1.73, TRUCK.d, paint, ex, .35, z);              // either side of the hatch / 창 양옆
+  // the kitchen along the back: a griddle with a pot under a hood, a fryer, a shelf of jars
+  // 뒤쪽 부엌: 후드 아래 철판과 냄비, 튀김기, 병이 놓인 선반
+  const steel = C.steel, black = C.dark;
+  for (const kx of [x - .7, x + .7]) block(g, .75, .55, .5, steel, kx, .38, zb + .33);              // the cabinets / 조리대
+  block(g, .7, .03, .44, black, x - .7, .93, zb + .33, { cast: false });                            // the griddle / 철판
+  put(g, cylG(.13, .12, .18, 16), steel, x - .52, 1.05, zb + .3); put(g, cylG(.135, .135, .02, 16), black, x - .52, 1.15, zb + .3, { cast: false });   // a pot / 냄비
+  block(g, .18, .02, .14, mat(0xc98a3c, { roughness: .8 }), x - .86, .96, zb + .38, { cast: false }); // something on the griddle / 철판 위 음식
+  block(g, .8, .22, .45, steel, x - .7, 1.62, zb + .3);                                              // the hood / 후드
+  for (const fx of [x + .55, x + .85]) {                                                             // the fryer's baskets / 튀김기 바구니
+    block(g, .24, .02, .34, mat(0xd9a13a, { roughness: .4 }), fx, .9, zb + .33, { cast: false });
+    block(g, .2, .1, .26, black, fx, .94, zb + .33, { cast: false });
+    put(g, cylG(.015, .015, .25, 6), black, fx, 1.08, zb + .5, { rx: -.6, cast: false });
+  }
+  block(g, .95, .04, .2, ROOF.teak, x + .6, 1.45, zb + .17, { cast: false });                        // the shelf / 선반
+  [0xf2b632, 0xd9534f, 0x6bbf59, 0xf2b632, 0x8b5a2b].forEach((c, k) => put(g, cylG(.05, .05, .14 + (k % 2) * .06, 10), mat(c, { roughness: .4 }), x + .25 + k * .17, 1.56 + (k % 2) * .03, zb + .17, { cast: false }));
+  // on the counter, left and right of where the food is handed over: napkins, sauces, a bell, a honey tip jar
+  // 판매대 위, 음식을 건네는 가운데를 비우고: 냅킨, 소스, 종, 꿀 팁 병
+  block(g, .16, .12, .08, steel, x - .95, 1.05, zf + .12, { cast: false }); block(g, .13, .06, .05, mat(0xffffff, { roughness: 1 }), x - .95, 1.17, zf + .12, { cast: false });
+  for (const [sx, c] of [[x - .72, 0xd9342b], [x - .6, 0xf2c230]]) { put(g, cylG(.04, .045, .16, 10), mat(c, { roughness: .45 }), sx, 1.13, zf + .14, { cast: false }); put(g, geo('nozzle', () => new THREE.ConeGeometry(.025, .07, 8)), mat(c, { roughness: .45 }), sx, 1.245, zf + .14, { cast: false }); }
+  put(g, cylG(.06, .07, .015, 14), black, x + .66, 1.058, zf + .14, { cast: false }); put(g, geo('bell', () => new THREE.SphereGeometry(.055, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2)), mat(0xd4af37, { roughness: .25, metalness: .7 }), x + .66, 1.065, zf + .14, { cast: false });
+  put(g, cylG(.065, .065, .18, 14), ROOF.glass, x + .92, 1.14, zf + .13, { cast: false }); put(g, cylG(.06, .06, .07, 14), mat(0xf2a516, { roughness: .3 }), x + .92, 1.085, zf + .13, { cast: false });
   block(g, 2.3, .05, .34, C.stone, x, 1.0, zf + .1, { cast: false });                              // the counter / 판매대
   // a stripe under it, standing a hair proud of the box so its faces don't fight the paint
   // 아래 띠. 짐칸 면과 겹쳐 깜박이지 않게 살짝 튀어나오게 한다
@@ -922,12 +982,20 @@ function buildTruck(F, S) {
   for (const [qx, qz] of [[x - .6, zf + 1.1], [x + .55, zf + 1.05]]) S('truck', qx, qz, [0, -1], 'order');
   // they face the road, half turned to each other / 길 쪽을 보고 서로 반쯤 돌아선다
   for (const [qx, qz, look] of [[x + 2.15, zf + 1.7, [.5, 1]], [x + 3.1, zf + 1.4, [-.6, 1]], [x - 1.85, zf + 1.6, [.3, 1]]]) S('eat', qx, qz, look, 'eat');
-  if (!W.cook) {
-    W.cook = { key: 'cook', col: new THREE.Color(0xd9534f), phase: .7, legs: [], pos: { x, z: z + .15 }, y: .3, floor: 0, facing: 0, arrived: true,
-      persona: { ...persona('cook'), sex: 'f', face: null, hat: 'chef', hatCol: 0xffffff, hair: 'bun', glasses: null, wear: 'apron', size: 1, wide: 1.05 } };
-    makeBee(W.cook); W.cook.tag.visible = W.cook.ask.visible = false; W.cook.pick.forEach(o => { o.userData.bee = null; });
-    W.cook.goal = { pose: 'bar', look: [0, 1] };
+  // two cooks on shifts: the day cook until the menu turns to late-night food, the night cook after; they hand over
+  // at the truck's side (truckFrame)
+  // 교대하는 요리사 둘: 낮 요리사는 차림표가 야식으로 바뀔 때까지, 그 뒤는 밤 요리사. 트럭 옆에서 교대한다 (truckFrame)
+  if (!W.cooks) {
+    const cook = (key, col, look) => {
+      const c = { key, col: new THREE.Color(col), phase: .7 + key.length, legs: [], pos: { x, z: z + .15 }, y: .38, floor: 0, facing: 0, arrived: true,
+        persona: { ...persona('cook'), face: null, glasses: null, hat: 'chef', hatCol: 0xffffff, wear: 'apron', size: 1, wide: 1.05, ...look } };
+      makeBee(c); c.tag.visible = c.ask.visible = false; c.pick.forEach(o => { o.userData.bee = null; });
+      c.goal = { pose: 'bar', look: [0, 1] }; return c;
+    };
+    W.cooks = [cook('cook', 0xd9534f, { sex: 'f', hair: 'bun' }), cook('nightcook', 0x3b6fd9, { sex: 'm', hair: null, face: 'mustache', glasses: 'round', hatCol: 0x2b2f36 })];
+    W.cook = W.cooks[lateNightMenu() ? 1 : 0];
   }
+  W.truck.door = { x: x + 1.85, z }; W.truck.away = [{ x: x + 3.2, z: zf + 2.3 }, { x: x + 14, z: 27.6 }];
 }
 // every frame: open or shut, the cook at the hatch, a word to the one in front / 매 프레임: 열고 닫기, 창의 요리사, 앞의 벌에게 한마디
 function truckFrame(t, dt) {
@@ -939,7 +1007,11 @@ function truckFrame(t, dt) {
   for (const o of T.lights) o.visible = open && night;
   if (FLAT) { const el = document.getElementById('f-truck'); if (el && el.dataset.open !== String(open)) { el.dataset.open = open; el.querySelector('.f-shutter').style.display = open ? 'none' : ''; el.querySelector('.f-awning').style.display = open ? '' : 'none'; }
     if (el && el.dataset.night !== String(open && night)) { el.dataset.night = open && night; el.querySelector('.f-lights').style.display = open && night ? '' : 'none'; } }
-  animate(c, t, dt); c.g.visible = open && floorShown(0);
+  shiftChange(t, open, night);
+  for (const k of W.cooks) {
+    if (k.legs.length) step(k, dt); else k.moving = false;
+    animate(k, t, dt); k.g.visible = floorShown(0) && (k === W.cook ? open : !!T.swap && k === T.swap.walker);
+  }
   if (!open) return;
   // one order at a time: the cook greets the bee at the hatch, it orders, she hands it over, it thanks her and goes
   // off to eat (lounge()). The other one in the queue waits its turn
@@ -962,6 +1034,31 @@ function truckFrame(t, dt) {
     else if (s.step === 1 && dt0 > 5.9) { s.step = 2; sayOver(c, tr(`${n} 나왔습니다! 맛있게 드세요 😋`, `${n}, here you go! Enjoy 😋`), 2800); }
     else if (s.step === 2 && dt0 > 8.9) { s.step = 3; b.snack = { k: s.k, until: performance.now() + (90 + Math.random() * 60) * 1000 }; b.spotUntil = 0; sayOver(b, tr('잘 먹을게요! 🍯', 'Thanks! 🍯'), 2500); T.next = t + 2.7; }
   }
+}
+// the shift change: the next cook walks up to the truck's side, they have a word, swap, and the one off walks away
+// down the road. With the truck shut they just swap
+// 교대: 다음 요리사가 트럭 옆으로 걸어와 한마디씩 나누고 바꾸고, 쉬러 가는 요리사는 길을 따라 걸어 나간다.
+// 트럭이 닫혀 있으면 그냥 바꾼다
+function shiftChange(t, open, night) {
+  const T = W.truck, want = W.cooks[night ? 1 : 0], S = T.swap, D = T.door, A = T.away;
+  const atHatch = c => { Object.assign(c.pos, { x: TRUCK.x, z: TRUCK.z + .15 }); c.y = .38; c.legs = []; c.facing = 0; c.goal = { pose: 'bar', look: [0, 1] }; };
+  if (!S) {
+    if (want === W.cook) return;
+    if (!open) { W.cook = want; atHatch(want); return; }
+    Object.assign(want.pos, A[1]); want.y = 0; want.goal = { pose: 'chat', look: [-1, 0] };
+    want.legs = [{ line: { x: A[0].x, y: 0, z: A[0].z } }, { line: { x: D.x, y: 0, z: D.z } }];
+    T.swap = { inn: want, out: W.cook, walker: want, step: 0 }; return;
+  }
+  if (S.step === 0 && !S.inn.legs.length) {
+    S.step = 1; S.t0 = t;
+    sayOver(S.inn, night ? tr('교대할게요! 밤은 맡겨 주세요 🌙', 'Your turn to rest! I have the night 🌙') : tr('좋은 아침! 교대할게요 ☀️', 'Morning! I will take over ☀️'), 2500);
+  } else if (S.step === 1 && t - S.t0 > 2.7) {
+    S.step = 2; sayOver(S.out, night ? tr('고마워요, 수고하세요! 👋', 'Thanks, have a good one! 👋') : tr('밤새 고생했어요, 자러 갑니다 😴', 'Long night. Off to bed 😴'), 2500);
+  } else if (S.step === 2 && t - S.t0 > 5.4) {
+    S.step = 3; W.cook = S.inn; atHatch(S.inn);
+    const o = S.out; Object.assign(o.pos, D); o.y = 0; o.goal = { pose: 'chat', look: [0, 1] };
+    o.legs = [{ line: { x: A[0].x, y: 0, z: A[0].z } }, { line: { x: A[1].x, y: 0, z: A[1].z } }]; S.walker = o;
+  } else if (S.step === 3 && !S.out.legs.length) { atHatch(S.out); T.swap = null; }
 }
 // something from the truck in hand, not eaten yet / 트럭에서 산 것을 들고 있고 아직 다 안 먹었다
 const hasSnack = b => !!b.snack && performance.now() < b.snack.until;
@@ -1498,19 +1595,31 @@ function step(b, dt) {
   b.moving = true;
 }
 
+// in the pool's water (not the hot tub's) / 수영장 물 안 (자쿠지 아님)
+const inPool = b => { const P = W.pool; return !!P && b.floor === P.floor && !b.riding && !b.flying && b.pos.x > P.x0 && b.pos.x < P.x1 && b.pos.z > P.z0 && b.pos.z < P.z1; };
+// a lap swimmer up and down its lane: where its middle is and which way it swims; each at its own pace
+// 랩 수영: 레인을 오가는 벌의 가운데와 방향. 벌마다 속도가 다르다
+function swimLap(b, t) {
+  const P = W.pool, a = P.x0 + 1, len = P.x1 - P.x0 - 2, v = .55 + (hueOf(b.key) % 7) * .05, s = ((t + b.phase * 13) * v) % (2 * len);
+  return s < len ? { x: a + s, dir: 1 } : { x: a + 2 * len - s, dir: -1 };
+}
 // the pose, every frame / 매 프레임 자세
 function animate(b, t, dt) {
   const st = b.legs.length ? b.legs[0].pose || 'walk' : b.goal ? b.goal.pose : 'walk', ph = t + b.phase;
   const here = b.arrived && !b.legs.length, sit = here && ['type', 'sit', 'beer', 'tv', 'read', 'phone'].includes(st) && b.goal.seatY !== undefined;
-  // in the water only the top half shows; a lap swimmer goes round its spot / 물속에서는 윗몸만. 랩 수영은 자리를 돈다
-  const swim = here && st === 'swim', lap = swim && b.goal.lap && !reduced ? ph * .35 : null;
-  const seatY = sit ? b.goal.seatY - .2 : here && st === 'lie' ? b.goal.seatY : swim ? -.3 + (b.goal.sink || 0) + Math.sin(ph * 2) * .03 : 0;
-  b.g.position.set(b.pos.x + (lap !== null ? Math.cos(lap) * .9 : 0), b.y + (b.floor === -1 ? 0 : lift(b.y)) + seatY, b.pos.z + (lap !== null ? Math.sin(lap) * .6 : 0));
+  // in the pool a bee swims, lying in the water with its head out, also on its way in or out; a lap swimmer swims its
+  // lane end to end (swimLap()). In the hot tub it sits up in the water, only the top half showing
+  // 수영장에서는 엎드려 머리만 내놓고 헤엄친다. 들어가고 나올 때도. 랩 수영은 자기 레인을 끝에서 끝까지 (swimLap()).
+  // 자쿠지에서는 물속에 앉아 윗몸만 보인다
+  const soak = here && st === 'swim' && !!b.goal.soak, swim = !soak && ((here && st === 'swim') || (b.moving && inPool(b)));
+  const lap = b.lap = swim && here && b.goal.lap && !reduced ? swimLap(b, t) : null;   // 2D swims the same lane / 2D 도 같은 레인을 헤엄친다
+  const seatY = sit ? b.goal.seatY - .2 : here && st === 'lie' ? b.goal.seatY : swim ? .1 + Math.sin(ph * 3.2) * .025 : soak ? -.3 + (b.goal.sink || 0) + Math.sin(ph * 2) * .02 : 0;
+  b.g.position.set(lap ? lap.x : b.pos.x, b.y + (b.floor === -1 ? 0 : lift(b.y)) + seatY, b.pos.z);
   let face = b.facing;
   if (!b.legs.length && b.goal && b.goal.look) face = Math.atan2(b.goal.look[0], b.goal.look[1]);
-  if (lap !== null) face = Math.atan2(-Math.sin(lap) * .9, Math.cos(lap) * .6);
+  if (lap) face = Math.atan2(lap.dir, 0);
   if (st === 'pong' && b.arrived) face = Math.atan2(b.goal.look[0], b.goal.look[1]);
-  b.g.rotation.y += (((face - b.g.rotation.y + Math.PI * 3) % (Math.PI * 2)) - Math.PI) * Math.min(1, dt * 10);
+  b.g.rotation.y += (((face - b.g.rotation.y + Math.PI * 3) % (Math.PI * 2)) - Math.PI) * Math.min(1, dt * (lap ? 2.5 : 10));   // a swimmer turns slowly at the wall / 헤엄치는 벌은 벽에서 천천히 돈다
   const [la, ra] = b.arms, [ll, rl] = b.feet, flap = reduced ? 0 : Math.sin(ph * (b.sprint && b.moving ? 60 : st === 'wait' ? 30 : 8)) * (b.sprint && b.moving ? .9 : st === 'wait' ? .5 : .15);
   b.wings[0].rotation.y = -.25 - flap; b.wings[1].rotation.y = .25 + flap;
   b.body.position.y = 0; b.body.rotation.x = 0; b.body.rotation.z = 0; la.rotation.set(0, 0, .15); ra.rotation.set(0, 0, -.15); ll.rotation.x = 0; rl.rotation.x = 0;
@@ -1521,7 +1630,8 @@ function animate(b, t, dt) {
   b.jar.visible = st === 'jar' && b.arrived; b.cup.visible = st === 'coffee' && b.arrived && !food; b.mug.visible = st === 'beer' && b.arrived; b.paddle.visible = st === 'pong' && b.arrived; b.papers.visible = false;
   b.book.visible = st === 'read' && here; b.phone.visible = st === 'phone' && here;
   b.head.rotation.x = 0;
-  if (b.umbrella) b.umbrella.visible = sky.rain > 0 && outdoors(b) && st !== 'swim';
+  if (b.umbrella) b.umbrella.visible = sky.rain > 0 && outdoors(b) && st !== 'swim' && !swim;
+  b.body.position.z = swim ? -.6 : 0;   // lying down it turns about its middle, not its feet / 누우면 발이 아니라 가운데를 축으로 돈다
   if (reduced) return;
   if (b.flying) {   // wings a blur, legs hanging / 날갯짓, 다리는 늘어뜨리고
     const f = Math.sin(ph * 60) * .9; b.wings[0].rotation.y = -.25 - f; b.wings[1].rotation.y = .25 + f;
@@ -1529,6 +1639,17 @@ function animate(b, t, dt) {
     return;
   }
   if (st === 'clap') { la.rotation.set(-1.3, 0, .55 + Math.sin(ph * 14) * .25); ra.rotation.set(-1.3, 0, -.55 - Math.sin(ph * 14) * .25); b.body.position.y = Math.abs(Math.sin(ph * 7)) * .08; return; }
+  if (swim) {   // the crawl: arms over in turn, a flutter kick, a roll to breathe / 자유형: 번갈아 팔 돌리기, 발차기, 숨 쉬는 몸 굴리기
+    const s = ph * 3.2;
+    b.body.rotation.x = 1.3; b.body.rotation.z = Math.sin(s) * .18; b.head.rotation.x = -1.05;
+    la.rotation.set(-(s % (Math.PI * 2)), 0, .3); ra.rotation.set(-((s + Math.PI) % (Math.PI * 2)), 0, -.3);
+    ll.rotation.x = Math.sin(ph * 14) * .55; rl.rotation.x = -Math.sin(ph * 14) * .55;
+    return;
+  }
+  if (soak) {   // arms out along the rim, head back / 팔은 테에 걸치고 고개는 뒤로
+    la.rotation.set(-.25, 0, 1.15); ra.rotation.set(-.25, 0, -1.15); b.head.rotation.x = -.22 + Math.sin(ph * .6) * .05;
+    return;
+  }
   if (b.moving || st === 'walk') {
     const w = Math.sin(ph * (b.sprint ? 18 : 9));
     ll.rotation.x = w * .6; rl.rotation.x = -w * .6; la.rotation.x = -w * .5; ra.rotation.x = w * .5;
@@ -1551,11 +1672,23 @@ function animate(b, t, dt) {
   else if (st === 'read') { la.rotation.set(-1.05, 0, -.2); ra.rotation.set(-1.05, 0, .2); b.head.rotation.x = .35 + Math.sin(ph * .5) * .04; }
   else if (st === 'phone') { ra.rotation.set(-1.2 + Math.sin(ph * 9) * .03, 0, .35); la.rotation.set(-1, 0, -.25); b.head.rotation.x = .4; }
   else if (st === 'lie') { b.body.rotation.x = -1.25; la.rotation.z = 2.6; ra.rotation.z = -2.6; b.head.rotation.x = .35; ll.rotation.x = rl.rotation.x = .15; }
-  else if (st === 'swim') { la.rotation.x = Math.sin(ph * 2.6) * 1.4 - .6; ra.rotation.x = -Math.sin(ph * 2.6) * 1.4 - .6; b.head.rotation.x = -.15; }
   else if (st === 'bar') { ra.rotation.x = -1.25; ra.rotation.z = -.2 + Math.sin(ph * 3) * .35; la.rotation.x = -.9; b.body.rotation.z = Math.sin(ph * 1.5) * .03; }
   else if (st === 'chat') { b.body.rotation.z = Math.sin(ph * 1.2) * .05; la.rotation.z = .3 + Math.max(0, Math.sin(ph * 2.3)) * .5; }
 }
 
+// the hot tub bubbles; its steam shows more in the dark and the snow / 자쿠지는 보글거린다. 김은 어둡거나 눈 올 때 더 보인다
+function roofWater(t) {
+  const T = W.tub; if (!T || reduced) return;
+  T.bubbles.forEach((o, k) => {
+    const a = k * 2.4 + t * .35 * (k % 2 ? 1 : -1), r = .2 + (k * .37 % 1) * .9, life = (t * .9 + k * .23) % 1;
+    o.position.set(T.x + Math.cos(a) * r, T.y + Math.sin(life * Math.PI) * .03, T.z + Math.sin(a) * r); o.scale.setScalar(.4 + life * .8);
+  });
+  ROOF.steam.opacity = .07 + .13 * Math.max(1 - sky.day, sky.snow > 0 ? 1 : 0);
+  T.steam.forEach((o, k) => {
+    const life = (t * .12 + k / T.steam.length) % 1;
+    o.position.set(T.x + Math.sin(k * 1.9 + t * .2) * .6, T.y + .15 + life * 1.6, T.z + Math.cos(k * 1.3) * .5); o.scale.setScalar(.4 + life * 1.1);
+  });
+}
 // helpers for subagents: small bees going back and forth with papers / 서브에이전트: 서류를 나르는 작은 벌
 const helpers = [];
 function syncHelpers() {
@@ -2525,6 +2658,7 @@ function look2d(b) {
 }
 // what a bee is doing, as a cartoon pose / 벌이 하는 일을 카툰 자세로
 function pose2d(b) {
+  if (b.moving && inPool(b)) return 'swim';   // swimming to its lane or out / 레인으로, 또는 밖으로 헤엄친다
   if (b.flying || b.moving || b.riding) return 'walking';
   // at the truck: ordering, then eating what it was handed / 트럭에서: 주문하고, 받은 것을 먹는다
   if (b.arrived && !b.legs.length && b.goal && (b.goal.kind === 'truck' || b.goal.kind === 'eat')) return hasSnack(b) ? 'eat-' + FOOD2D()[b.snack.k] : 'order';
@@ -2649,7 +2783,7 @@ function flatScene() {
   for (const b of bees.values()) if (b.f2) b.f2.el = null, b.f2.art = '';
   if (W.bartender && W.bartender.f2) W.bartender.f2.el = null, W.bartender.f2.art = '';
   if (W.manager && W.manager.f2) W.manager.f2.el = null, W.manager.f2.art = '';
-  if (W.cook && W.cook.f2) W.cook.f2.el = null, W.cook.f2.art = '';
+  for (const c of W.cooks || []) if (c.f2) c.f2.el = null, c.f2.art = '';
   flat.order = ''; flat.skyAt = 0; flat.comb = -1; flat.tagsAt = 0;
 }
 // in 2D the management office stands on the ground left of the building, where it can be seen / 2D 에서 관리사무소는
@@ -2669,7 +2803,7 @@ function place2d(b) {
   // the manager at his counter stands in the booth's window / 창구의 관리소장은 관리사무소 창 안에 선다
   if (b === W.manager && b.arrived && b.goal && b.goal.key === 'seat') return { x: sxOf(BX2 - .4), y: BOOTH2D() - 3, row: 'plaza', z: 30 + BOOTH.z, s: .8 };
   const inside = b.riding || (b.floor >= 0 && b.pos.x > X0 - .2 && b.pos.x < X1 + .2 && b.pos.z > Z0 - .2 && b.pos.z < Z1 + .2);
-  if (inside) return { x: sxOf(b.pos.x), y: syOf(b.y) - (b.riding ? 0 : back(b.pos.z) * flat.band * .22), row: b.riding ? 'lift' : b.floor, z: b.pos.z, s: 1 };
+  if (inside) return { x: sxOf(b.lap ? b.lap.x : b.pos.x), y: syOf(b.y) - (b.riding ? 0 : back(b.pos.z) * flat.band * .22), row: b.riding ? 'lift' : b.floor, z: b.pos.z, s: 1 };
   if (b.y > .2) return { x: sxOf(b.pos.x), y: syOf(b.y), row: 'res', z: 0, s: .55 };     // up at or in a flat / 칸에 있거나 오르내리는 중
   const u = Math.min(1, Math.max(0, (b.pos.z - Z1) / (PLAZA_Z - Z1)));                       // the plaza, in front / 앞의 광장
   return { x: sxOf(b.pos.x), y: flat.gy + 20 + u * 58, row: 'plaza', z: 30 + b.pos.z, s: .92 };
@@ -2677,7 +2811,7 @@ function place2d(b) {
 function flatFrame(t, dt) {
   const layer = $('#f-bees'); if (!layer) return;
   zoomStep(dt);
-  const all = [...bees.values()]; if (W.bartender) all.push(W.bartender); if (W.manager) all.push(W.manager); if (W.cook && truckOpen()) all.push(W.cook);
+  const all = [...bees.values()]; if (W.bartender) all.push(W.bartender); if (W.manager) all.push(W.manager); if (W.cook && truckOpen()) all.push(W.cook); if (W.truck && W.truck.swap) all.push(W.truck.swap.walker);   // a cook coming on or going off / 교대하러 오거나 가는 요리사
   const size = flat.band * .52 / 100, rows = new Map();
   for (const b of all) {
     const p = place2d(b);
@@ -2705,7 +2839,7 @@ function flatFrame(t, dt) {
     const f = b.f2;
     f.x += (f.tx - f.x) * ease; f.y += (f.ty - f.y) * ease;
     if (Math.hypot(f.tx - f.x, f.ty - f.y) > 300) { f.x = f.tx; f.y = f.ty; }   // a jump across the picture: no gliding / 그림을 가로지르는 이동: 미끄러지지 않고
-    const pose = pose2d(b), left = b.moving || b.flying ? Math.sin(b.facing) < -.1 : !!(b.goal && b.goal.look && b.goal.look[0] < -.1);
+    const pose = pose2d(b), left = b.lap ? b.lap.dir < 0 : b.moving || b.flying ? Math.sin(b.facing) < -.1 : !!(b.goal && b.goal.look && b.goal.look[0] < -.1);
     const art = `${pose}|${left}`;
     if (!f.el) {
       f.el = document.createElementNS('http://www.w3.org/2000/svg', 'g'); f.el.setAttribute('class', 'f-bee'); if (b.s) f.el.dataset.bee = b.key;
@@ -2713,7 +2847,7 @@ function flatFrame(t, dt) {
     }
     if (f.art !== art) {
       f.art = art; f.left = left;
-      f.el.innerHTML = BEE2D.pose[pose](b.s || b === W.manager || b === W.cook ? look2d(b) : { tone: '#ffd34d', hair: 2, hairColor: '#2a1f1a', hat: '', glasses: false, shirt: '#2b2f36' }).replace('<svg ', `<svg class="p-${pose}" width="110" height="100" `);
+      f.el.innerHTML = BEE2D.pose[pose](b.s || b === W.manager || (W.cooks && W.cooks.includes(b)) ? look2d(b) : { tone: '#ffd34d', hair: 2, hairColor: '#2a1f1a', hat: '', glasses: false, shirt: '#2b2f36' }).replace('<svg ', `<svg class="p-${pose}" width="110" height="100" `);
     }
     f.el.setAttribute('transform', f.left ? `translate(${f.x + 45 * f.s} ${f.y - 100 * f.s}) scale(${-f.s} ${f.s})` : `translate(${f.x - 45 * f.s} ${f.y - 100 * f.s}) scale(${f.s})`);
     f.el.style.opacity = focus === null || f.row === focus || f.row === 'lift' ? '' : '.3';
@@ -2759,8 +2893,8 @@ function flatFrame(t, dt) {
     }
     // what the manager says, over his head / 관리소장이 하는 말, 머리 위에
     // and what a bee says at the food truck / 푸드 트럭 앞 벌이 하는 말도
-    const talk = [[W.manager, '#34507a'], [W.cook, '#d9534f'], ...[...bees.values()].filter(b => b.goal && (b.goal.kind === 'truck' || b.goal.kind === 'eat')).map(b => [b, '#e8890c'])];
-    for (const [M, ring] of talk) if (M && M.f2 && M.sayObj && M.sayObj.visible && (M !== W.cook || truckOpen())) {
+    const talk = [[W.manager, '#34507a'], ...(W.cooks || []).map(c => [c, '#d9534f']), ...[...bees.values()].filter(b => b.goal && (b.goal.kind === 'truck' || b.goal.kind === 'eat')).map(b => [b, '#e8890c'])];
+    for (const [M, ring] of talk) if (M && M.f2 && M.sayObj && M.sayObj.visible && (!(W.cooks || []).includes(M) || truckOpen())) {
       const text = M.sayEl.textContent, w = [...text].length * 8.4 + 22;
       tags.push(`<g transform="translate(${M.f2.x} ${M.f2.y - 104 * M.f2.s - (M.s ? 32 : 8) * iz}) scale(${iz})" class="f-tag"><rect x="${-w / 2}" y="-17" width="${w}" height="22" rx="10" fill="#fff" stroke="${ring}" stroke-width="1.8"/><text x="0" y="-1.5" text-anchor="middle">${escape(text)}</text></g>`);
     }
@@ -2930,6 +3064,7 @@ function frame() {
   pong(t);
   if (!reduced) { RIPPLE.offset.x = t * .02; RIPPLE.offset.y = Math.sin(t * .3) * .05; }
   for (const list of W.flames) if (list) list.forEach((f, k) => { f.scale.set(1, .8 + Math.sin(t * 9 + k * 2) * .2 + Math.sin(t * 13 + k) * .1, 1); });
+  roofWater(t);
   if (W.bartender) { const bt = W.bartender; animate(bt, t, dt); bt.g.visible = floorShown(bt.floor); }
   managerFrame(t, dt, dist);
   truckFrame(t, dt);

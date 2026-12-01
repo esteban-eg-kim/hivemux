@@ -1303,7 +1303,15 @@ class Pinned:
             if not self.on:
                 return orig()
             app.renderer.erase(leave_alternate_screen=False)
+            # a full region stays full: a taller pane pulls lines back out of tmux's history and what was at the
+            # bottom moves down with it, a shorter one pushes the top into history. Kept where it was, the next line
+            # went in among the old ones, above the end
+            # 꽉 찬 영역은 꽉 찬 채로: 칸이 길어지면 tmux 가 기록에서 줄을 다시 끌어내려 맨 아래 내용도 따라 내려가고,
+            # 짧아지면 위를 기록으로 올린다. 예전 자리로 두면 다음 줄이 끝이 아니라 옛 출력 사이에 찍혔다
+            full = self.rows and self.row >= self.rows - self.N
             self.place()
+            if full:
+                self.row = self.rows - self.N
             app.renderer.reset()
             # as its own resize does: until the terminal says where the cursor is, the rows under the input
             # (the rule and the mode) are not drawn / 원래 크기 바꿈처럼: 터미널이 커서 자리를 알려 주기 전에는

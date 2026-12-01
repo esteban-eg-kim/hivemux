@@ -1003,7 +1003,50 @@ def week_used(name):
     return f"{pct:.0f}% ({time.strftime('%m-%d %H:%M', time.localtime(end))})"
 
 
-def draw(out, rows, sel, here, session, proj, typing, asking, msg, cols, lines, keying=None):
+def wrap(text, w):
+    """text in rows of w columns at most, broken at a space where it can be / 많아야 w 칸인 줄로. 되도록 빈칸에서 끊는다"""
+    rows, cur = [], ""
+    for word in text.split(" "):
+        add = word if not cur else cur + " " + word
+        if width(add) <= w:
+            cur = add
+            continue
+        if cur:
+            rows.append(cur)
+        cur = ""
+        for c in word:              # a word longer than the row / 줄보다 긴 낱말
+            if width(cur + c) > w:
+                rows.append(cur)
+                cur = ""
+            cur += c
+    return rows + [cur] if cur else rows or [""]
+
+
+def question(asking):
+    """What is asked, its buttons (yes first) and whether yes is the dangerous one, for asking (a switch: (account,
+    Claudes it restarts, their projects); a removal: the account)
+    묻는 말, 버튼 (예 먼저), 예가 위험한 쪽인지. asking 은 바꾸기면 (계정, 다시 시작할 Claude 수, 그 프로젝트), 삭제면 계정"""
+    if isinstance(asking, tuple):
+        _, n, ps = asking
+        where = ", ".join(ps[:3]) + (tr(f" 외 {len(ps) - 3}개", f" and {len(ps) - 3} more") if len(ps) > 3 else "")
+        return (tr(f"Claude {n}개({where})가 같은 대화로 다시 시작됩니다. 바꾸시겠습니까?",
+                   f"{n} Claude(s) ({where}) restart in the same conversation. Switch?"),
+                (tr("바꾸기", "Switch"), tr("취소", "Cancel")), False)
+    return (tr(f"{asking} 계정에서 로그아웃하고 삭제하시겠습니까?", f"Log out of {asking} and remove it?"),
+            (tr("삭제", "Remove"), tr("취소", "Cancel")), True)
+
+
+def button_spots(labels):
+    """(first column, last column) of each button on the last row / 마지막 줄의 버튼마다 (첫 칸, 끝 칸)"""
+    spots, x = [], 3
+    for l in labels:
+        w = width(l) + 4
+        spots.append((x, x + w - 1))
+        x += w + 2
+    return spots
+
+
+def draw(out, rows, sel, here, session, proj, typing, asking, msg, cols, lines, keying=None, pick=0):
     buf = ["\x1b[H\x1b[2J", bg(BG), "\r\n"]
     head = (tr(f"프로젝트 {session} 에서 사용할 계정을 선택하십시오.", f"Choose the account for project {session}.") if session
             else tr("모든 프로젝트에서 사용할 계정을 선택하십시오.", "Choose the account for all projects."))
@@ -1035,16 +1078,31 @@ def draw(out, rows, sel, here, session, proj, typing, asking, msg, cols, lines, 
         # what is typed: its end when longer than the row / 친 것: 줄보다 길면 끝부분
         lb = tr('계정 이름 (영문, 숫자, . _ -)', 'Account name (letters, digits, . _ -)')
         buf.append(f"\r\n  {fg(T2)}{lb}: {fg(TEXT)}{cut_left(typing, cols - width(lb) - 7)}█\r\n")
+    if asking and not msg:
+        # the question whole, in as many rows as it takes, over buttons: a click, ←→ and Enter, or y / n. On one row
+        # with "y / n" it was cut off in a narrow popup
+        # 묻는 말은 필요한 만큼 여러 줄로 다 보이고 그 아래 버튼: 클릭, ←→ 와 Enter, 또는 y / n. "y / n" 과 한 줄에
+        # 두었을 때는 좁은 팝업에서 잘렸다
+        q, labels, danger = question(asking)
+        qrows = wrap(q, cols - 6)
+        top = lines - 1 - len(qrows)
+        buf.append(f"\x1b[{top};1H{fg((44, 48, 57))}  " + "─" * (cols - 4))
+        for i, r in enumerate(qrows):
+            buf.append(f"\x1b[{top + 1 + i};1H  {fg(BAD if danger else ACC)}{r}")
+        for i, ((a, _), l) in enumerate(zip(button_spots(labels), labels)):
+            on = i == pick
+            col = (BAD if danger and i == 0 else ACC) if on else (58, 63, 75)
+            buf.append(f"\x1b[{lines};{a}H{bg(col)}{fg(BG if on else TEXT)}{BOLD if on else ''}  {l}  {RST}{bg(BG)}")
+        x = button_spots(labels)[-1][1] + 3
+        buf.append(f"\x1b[{lines};{x}H{fg(T3)}{tr('←→ 고르기 · Enter', '←→ choose · Enter')}{RST}")
+        out.write("\x1b[?1000h\x1b[?1006h")      # clicks, while the buttons are there / 버튼이 있는 동안 클릭을 받는다
+        out.write(frame("".join(buf)))
+        out.flush()
+        return
+    out.write("\x1b[?1000l\x1b[?1006l")
     buf.append(f"\x1b[{lines - 1};1H{fg((44, 48, 57))}  " + "─" * (cols - 4) + "\r\n")
     if msg:
         hint = msg
-    elif isinstance(asking, tuple):     # (account, Claudes it restarts, their projects) / (계정, 다시 시작할 Claude 수, 그 프로젝트)
-        _, n, ps = asking
-        where = ", ".join(ps[:3]) + (tr(f" 외 {len(ps) - 3}개", f" and {len(ps) - 3} more") if len(ps) > 3 else "")
-        hint = (f"{fg(ACC)}{tr(f'Claude {n}개({where})가 같은 대화로 다시 시작됩니다. 바꾸시겠습니까?', f'{n} Claude(s) ({where}) restart in the same conversation. Switch?')}"
-                f"  {fg(TEXT)}y{fg(T3)} / n")
-    elif asking:
-        hint = f"{fg(BAD)}{tr(f'{asking} 계정에서 로그아웃하고 삭제하시겠습니까?', f'Log out of {asking} and remove it?')}  {fg(TEXT)}y{fg(T3)} / n"
     elif keying is not None or typing is not None:
         what = tr("추가", "add") if keying is not None else tr("다음", "next") if adding_key else tr("로그인", "log in")
         hint = f"{fg(TEXT)}Enter{fg(T3)} {what}   {fg(TEXT)}Esc{fg(T3)} {tr('취소', 'cancel')}"
@@ -1067,7 +1125,7 @@ def ui(session):
     old = termios.tcgetattr(fd)
     out = sys.stdout
     global adding_key
-    sel, msg, typing, asking, keys, keying = None, "", None, None, [], None
+    sel, msg, typing, asking, keys, keying, pick = None, "", None, None, [], None, 0
     try:
         while True:
             # TCSANOW: the default flushes the input not read yet, and a pasted key lost all past its first 64 bytes
@@ -1098,23 +1156,39 @@ def ui(session):
             sel = max(0, min(sel, len(rows) - 1))
             cols, lines = os.get_terminal_size()
             if not keys:
-                draw(out, rows, sel, here, session, proj, typing, asking, msg, cols, lines, keying)
+                draw(out, rows, sel, here, session, proj, typing, asking, msg, cols, lines, keying, pick)
                 msg = ""
                 # keys one by one: several can come in one read / 키를 하나씩: 한 번에 여러 개가 올 수 있다
                 keys = read_keys(fd)
             ch = keys.pop(0)
-            if isinstance(asking, tuple):
-                key, asking = asking[0], None
-                if ch in ("y", "Y", "\r", "\n"):
-                    switched(out, use(key, session), lines)
-                    return
-                continue
             if asking:
-                if ch in ("y", "Y"):
-                    n = remove(asking)
-                    msg = f"{fg(OK)}{tr(f'{asking} 계정을 삭제했습니다.', f'Removed {asking}.')}" + (
-                        tr(f" Claude {n}개를 다시 시작합니다.", f" Restarting {n} Claude(s).") if n else "")
-                asking = None
+                # the buttons: yes or cancel, by a click, ←→ / Tab and Enter, or y / n / Esc; other keys do nothing
+                # 버튼: 예나 취소. 클릭, ←→ / Tab 과 Enter, 또는 y / n / Esc. 다른 키는 아무것도 안 한다
+                go = None
+                m = re.match(r"\x1b\[<(\d+);(\d+);(\d+)M", ch)
+                if m:
+                    if int(m.group(1)) == 0 and int(m.group(3)) == lines:
+                        go = next((i for i, (a, z) in enumerate(button_spots(question(asking)[1])) if a <= int(m.group(2)) <= z), None)
+                elif ch in ("\x1b[D", "\x1bOD", "\x1b[C", "\x1bOC", "\t", "h", "l"):
+                    pick = 1 - pick
+                elif ch in ("\r", "\n", " "):
+                    go = pick
+                elif ch in ("y", "Y"):
+                    go = 0
+                elif ch in ("n", "N", "\x1b", "\x03", "q"):
+                    go = 1
+                if go is None:
+                    continue
+                what, asking = asking, None
+                out.write("\x1b[?1000l\x1b[?1006l")
+                if go == 1:
+                    continue
+                if isinstance(what, tuple):
+                    switched(out, busy(out, fd, lines, tr("바꾸는 중…", "Switching…"), lambda: use(what[0], session)), lines)
+                    return
+                n = busy(out, fd, lines, tr("삭제하는 중…", "Removing…"), lambda: remove(what))
+                msg = f"{fg(OK)}{tr(f'{what} 계정을 삭제했습니다.', f'Removed {what}.')}" + (
+                    tr(f" Claude {n}개를 다시 시작합니다.", f" Restarting {n} Claude(s).") if n else "")
                 continue
             if keying is not None:
                 name, k = keying
@@ -1180,7 +1254,7 @@ def ui(session):
             elif ch in ("\x1b[B", "\x0e", "\x1bOB", "j"):
                 sel += 1
             elif ch == "d" and rows[sel][0] in names():
-                asking = rows[sel][0]
+                asking, pick = rows[sel][0], 1        # removing: Cancel first / 삭제: 취소가 먼저
             elif ch in ("\r", "\n"):
                 key = rows[sel][0]
                 if key in ("+", "+key"):
@@ -1213,16 +1287,45 @@ def ui(session):
                         continue
                 # first say how many Claudes restart: switching all projects restarted every one of them
                 # 먼저 몇 개가 다시 시작되는지 묻는다: 모든 프로젝트를 바꾸면 전부 다시 시작했다
-                moved = movers(*choice(key, session))
+                moved = busy(out, fd, lines, tr("다시 시작할 Claude 를 살피는 중…", "Looking at the Claudes to restart…"),
+                             lambda: movers(*choice(key, session)))
                 if moved:
-                    asking = (key, len(moved), sorted({s for _, s in moved}))
+                    asking, pick = (key, len(moved), sorted({s for _, s in moved})), 0
                     continue
-                switched(out, use(key, session), lines)
+                switched(out, busy(out, fd, lines, tr("바꾸는 중…", "Switching…"), lambda: use(key, session)), lines)
                 return
     finally:
-        out.write(RST + "\x1b[2J\x1b[?25h\x1b[?7h")
+        out.write(RST + "\x1b[?1000l\x1b[?1006l\x1b[2J\x1b[?25h\x1b[?7h")
         out.flush()
         termios.tcsetattr(fd, termios.TCSADRAIN, old)
+
+
+def busy(out, fd, lines, text, fn):
+    """fn() in a thread, a spinner and text on the last row meanwhile; then the keys pressed while it worked are
+    dropped. Looking at every Claude took seconds with nothing on the screen, and Enter pressed again then answered
+    the question that came next
+    fn() 을 스레드에서 돌리고 그동안 마지막 줄에 스피너와 text. 끝나면 그 사이 누른 키는 버린다. 모든 Claude 를
+    살피는 데 몇 초가 걸리는 동안 화면에 아무것도 없었고, 그때 다시 누른 Enter 가 다음 물음에 답해 버렸다"""
+    import threading
+    box = {}
+
+    def work():
+        try:
+            box["v"] = fn()
+        except BaseException as e:
+            box["e"] = e
+    t = threading.Thread(target=work, daemon=True)
+    t.start()
+    k = 0
+    while t.is_alive():
+        out.write(f"\x1b[?25l\x1b[{lines};1H{bg(BG)}\x1b[2K  {fg(ACC)}{'⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'[k % 10]} {fg(TEXT)}{text}{RST}")
+        out.flush()
+        k += 1
+        t.join(.08)
+    termios.tcflush(fd, termios.TCIFLUSH)
+    if "e" in box:
+        raise box["e"]
+    return box.get("v")
 
 
 def switched(out, n, lines):

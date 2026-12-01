@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+- Bee office: bees in the pool swim. They lie in the water with their heads out and swim the crawl, lengths up and
+  down a lane of their own, turning at the wall; on the way in and out too. Before, they stood up in the water and
+  went round in a small circle, as if walking. In 2D the swimmers go up and down the pool too.
+- Bee office: the hot tub on the roof looked like a solid stone drum. It now has a rim round a tiled well with the
+  water below it, bubbles and a little steam (more at night and in the snow), and the bees in it lean back with their
+  arms on the rim.
+- Bee office: the food truck is a kitchen inside, not a solid block: the cook stands on its floor behind a griddle
+  with a pot under a hood, a fryer and a shelf of jars, and her whole upper body shows over the counter. On the
+  counter: napkins, ketchup and mustard, a bell and a honey tip jar.
+- Bee office: the food truck's cooks work in shifts. At nightfall the night cook (dark hat, round glasses) walks up
+  to the truck's side, they have a word and swap, and the day cook walks off down the road; in the morning the other
+  way round. With the truck shut they just swap. In 2D too.
+- API terminal: after the pane grew taller (zoomed, or a popup closed), what came next was printed in among the old
+  output, above its end. It now goes at the bottom.
+- Accounts: the "restart in the same conversation. Switch?" question showed on one row with "y / n" and was cut off
+  in a narrow popup. It now shows whole, over Switch / Cancel buttons (a click, ←→ and Enter, or y / n). Removing an
+  account asks the same way, Cancel first.
+- Sidebar: the right-click menu is navy with a blue edge. In the grey of the cards under it, it was easy to lose.
+- Accounts: after Enter on an account, looking at every Claude took seconds with nothing on the screen, and Enter
+  pressed again meanwhile answered the question that came next. A spinner now says what it is doing, and keys pressed
+  while it works are dropped. Switching and removing show it too.
+- Bee office: the floors above the lobby and the roof are open where the lift shaft goes through: the car rose
+  through solid floors.
+
 ## 0.1.99 — 2026-11-30
 
 - Bee office: a food truck on the plaza, across from the management office. It opens while the office works: a cook

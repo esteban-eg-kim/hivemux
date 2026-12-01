@@ -213,6 +213,12 @@ C = {
     "guide":   (92, 99, 112),    # the line before a team's roles / 팀 역할 앞의 세로 줄
     "star":    (226, 190, 110),  # the lead's star / 리드 별
     "remote":  (156, 147, 191),  # "viewed from another Mac" note (the status line's ⇄ badge) / 원격 화면 안내 (상태줄 ⇄ 표시)
+    # the right-click menu: navy with a blue edge, not the grey of the cards and tiles under it, which it was lost among
+    # 오른쪽 클릭 메뉴: 남색 바탕에 파란 테두리. 아래 카드·판과 같은 회색이라 그 사이에서 헷갈렸다
+    "menu":      (27, 36, 56),
+    "menu_edge": (90, 150, 230),
+    "menu_rule": (52, 70, 102),
+    "menu_sel":  (54, 96, 160),
 }
 STATE_TEXT = {"wait": tr("입력 필요", "needs input"), "run": tr("작업 중", "running"), "shell": tr("셸 기다림", "on a shell"),
               "done": tr("완료", "done"), "idle": tr("대기", "idle"),
@@ -1392,7 +1398,7 @@ def draw_menu(lines, w, h):
     MENU["bw"], MENU["bx"] = bw, left
     bh = len(shown) + 2
     top = MENU["y"] + 1 if MENU["y"] + 1 + bh <= h else max(0, MENU["y"] - bh)
-    edge, box, hi = (86, 94, 110), C["card_hi"], C["drop"]
+    edge, box, hi = C["menu_edge"], C["menu"], C["menu_sel"]
     MENU["at"] = {}
 
     def row(y, build):
@@ -1430,20 +1436,20 @@ def draw_menu(lines, w, h):
         lines[y] = ln
 
     title = fit(MENU["title"], bw - 6).rstrip()
-    row(top, lambda ln: ln.put("╭─ ", edge, box).put(title, C["text"], box, True)
+    row(top, lambda ln: ln.put("╭─ ", edge, box).put(title, (255, 255, 255), box, True)
         .put(" " + "─" * max(0, bw - 5 - width(title)), edge, box).put("╮", edge, box))
     for n, (i, r) in enumerate(shown):
         y = top + 1 + n
         if r is None:
-            row(y, lambda ln: ln.put("├" + "─" * (bw - 2) + "┤", edge, box))
+            row(y, lambda ln: ln.put("│", edge, box).put("─" * (bw - 2), C["menu_rule"], box).put("│", edge, box))
             continue
         label, key, _ = r
         on = MENU["sel"] == i
         bgc = hi if on else box
         MENU["at"][y] = i
         row(y, lambda ln, label=label, key=key, on=on, bgc=bgc: ln.put("│", edge, box)
-            .put(" " + fit(label, bw - 8).rstrip(), C["text"] if on else C["text2"], bgc, on)
-            .fill(bw - 5, bgc).put(f"({key}) ", C["text2"] if on else C["text3"], bgc).put("│", edge, box))
+            .put(" " + fit(label, bw - 8).rstrip(), (255, 255, 255) if on else C["text"], bgc, on)
+            .fill(bw - 5, bgc).put(f"({key}) ", C["text"] if on else C["menu_edge"], bgc).put("│", edge, box))
     row(top + bh - 1, lambda ln: ln.put("╰" + "─" * (bw - 2) + "╯", edge, box))
 
 
