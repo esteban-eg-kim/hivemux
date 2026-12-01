@@ -209,6 +209,14 @@ bind -n MouseDown1Pane if -F "#{&&:#{==:#{pane_title},hivemux-sidebar},#{==:#{mo
   select-pane -t =
   send-keys -M
 }
+# The wheel over an API terminal (bin/hivemux-sdk, which sets @hivemux-sdk-wheel) goes to it, to scroll above its
+# prompt as Claude Code does: copy mode moved the whole pane and the prompt went up with it. Elsewhere tmux's default
+# API 터미널 (bin/hivemux-sdk, @hivemux-sdk-wheel 을 둔다) 위의 휠은 그것에 보낸다. Claude Code 처럼 입력창 위만
+# 스크롤한다: 복사 모드는 칸 전체를 올려 입력창도 사라졌다. 다른 칸은 tmux 기본 그대로
+bind -n WheelUpPane if -F "#{&&:#{@hivemux-sdk-wheel},#{!:#{pane_in_mode}}}" { send-keys -t = -H 1b 5b 39 30 30 31 7e } {
+  if -F "#{||:#{alternate_on},#{pane_in_mode},#{mouse_any_flag}}" { send-keys -M } { copy-mode -e }
+}
+bind -n WheelDownPane if -F "#{&&:#{@hivemux-sdk-wheel},#{!:#{pane_in_mode}}}" { send-keys -t = -H 1b 5b 39 30 30 32 7e } { send-keys -M }
 bind -n MouseDrag1Pane if -F '#{@hivemux-grip}' "resize-pane -M" \
   "if-shell -F '#{||:#{pane_in_mode},#{mouse_any_flag}}' 'send-keys -M' 'copy-mode -M'"
 bind -n MouseDragEnd1Pane if -F '#{@hivemux-grip}' \

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- API terminal: the name others find a session by (a team lead asked to message "wooriga-perf") stayed an old
+  one: the name given in the sidebar was shown but not passed on, and `/rename`, which the sidebar sends, went to
+  Claude as a question. It now takes the sidebar's name, and `/rename <name>` renames it there and then (on the
+  same conversation, and in its transcript, so the name stays on going back to Claude Code).
+- API terminal: the mouse wheel scrolled the whole pane in tmux's copy mode and the prompt went up with it. As in
+  Claude Code, the wheel and PageUp/PageDown now scroll what was printed above the prompt, which stays; what comes
+  meanwhile waits below, and the wheel down to the end or a key typed goes back to it. Selecting with the mouse is
+  as before.
 - Teams: on a project that runs on an API key, the team assistant answered with the API terminal's screen and its
   own instructions, broken up, instead of an answer: its question opened the terminal. A question asked once
   (`claude -p`) now goes to the key without a terminal and only the answer comes back. The team summary asks the

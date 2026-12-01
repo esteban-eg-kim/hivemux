@@ -223,10 +223,16 @@ def handoff_in(sid, cwd, pane):
 
 
 def title_of(sid, pane):
-    """The conversation's name: its last /rename, else the title Claude Code gave it (bin/hivemux-hook; in the
-    transcript as "ai-title": a pane that had no hook title kept the shell's command line as its name)
-    대화 이름: 마지막 /rename, 없으면 Claude Code 가 붙인 제목 (bin/hivemux-hook. 기록에는 "ai-title": 훅 제목이 없던
-    칸은 셸의 명령 줄이 이름으로 남았다)"""
+    """The conversation's name: the name given in the sidebar (@claude_name, bin/hivemux-rename), else its last
+    /rename, else the title Claude Code gave it (bin/hivemux-hook; in the transcript as "ai-title": a pane that had
+    no hook title kept the shell's command line as its name). It is also the name other sessions find it by: the
+    sidebar name was left out and they looked for it under an old one
+    대화 이름: 사이드바에서 준 이름 (@claude_name, bin/hivemux-rename), 없으면 마지막 /rename, 없으면 Claude Code 가
+    붙인 제목 (bin/hivemux-hook. 기록에는 "ai-title": 훅 제목이 없던 칸은 셸의 명령 줄이 이름으로 남았다). 다른
+    세션이 찾는 이름이기도 하다: 사이드바 이름을 빼먹어 옛 이름으로만 찾을 수 있었다"""
+    given = tmux("show", "-pqv", "-t", pane, "@claude_name").strip() if pane else ""
+    if given:
+        return given
     path, name, auto = transcript_of(sid) if sid else "", "", ""
     if path:
         with open(path, errors="ignore") as f:
@@ -701,6 +707,38 @@ def fit(s, n):
             break
         out, w, i = out + s[i], w + cw, i + 1
     return out + "…" + RST
+
+
+def screen_rows(s, w):
+    """s as the terminal wraps it at w columns: one string per row, each with the colours (and link) it starts in,
+    closed at its end. A wide character that does not fit at the end goes to the next row, as on the screen
+    터미널이 w 칸에서 감는 대로 s 를 줄마다 나눈다: 줄마다 시작할 때의 색 (과 링크) 을 앞에 두고 끝에서 닫는다. 끝에 안
+    들어가는 넓은 글자는 화면처럼 다음 줄로 간다"""
+    rows, cur, width, state, i = [], "", 0, [], 0
+    while i < len(s):
+        m = ANSI_RE.match(s, i)
+        if m:
+            code, i = m.group(0), m.end()
+            cur += code
+            if code.startswith("\x1b]8;"):
+                state = [c for c in state if not c.startswith("\x1b]8;")]
+                if code != "\x1b]8;;\x1b\\":
+                    state.append(code)
+            elif code.endswith("m"):
+                if code in ("\x1b[0m", "\x1b[m"):
+                    state = [c for c in state if not c.endswith("m")]
+                else:
+                    state.append(code)
+            continue
+        cw = max(0, wcswidth(s[i]))
+        if width + cw > w and width:
+            link = any(c.startswith("\x1b]8;") for c in state)
+            rows.append(cur + RST + ("\x1b]8;;\x1b\\" if link else ""))
+            cur, width = "".join(state), 0
+        cur, width, i = cur + s[i], width + cw, i + 1
+    link = any(c.startswith("\x1b]8;") for c in state)
+    rows.append(cur + RST + ("\x1b]8;;\x1b\\" if link else ""))
+    return rows
 
 
 def took(secs):
@@ -1190,8 +1228,15 @@ def commands():
         "/cost": tr("이 화면에서 쓴 비용", "what this screen has cost"),
         "/back": tr("지금 Claude Code 로 돌아가기", "go back to Claude Code now"),
         "/compact": tr("대화를 줄이기 (SDK 가 한다)", "compact the conversation (the SDK does it)"),
+        "/rename": tr("이름 바꾸기: /rename <이름> (다른 세션이 이 이름으로 찾는다)", "rename: /rename <name> (other sessions find it by it)"),
         "/exit": tr("끝내기 (칸은 셸로)", "quit (the pane goes back to its shell)"),
     }
+
+
+# what the mouse wheel over an API terminal sends (share/hivemux.tmux: send-keys -H), and who takes it (run)
+# API 터미널 위의 마우스 휠이 보내는 것 (share/hivemux.tmux: send-keys -H) 과 그것을 받는 곳 (run)
+WHEEL_KEYS = re.compile(r"\x1b\[900([12])~")
+WHEEL = [None]
 
 
 class Pinned:
@@ -1209,8 +1254,11 @@ class Pinned:
 
     def __init__(self):
         self.rows, self.on, self.row, self.n = 0, False, 0, self.INPUT
-        # the last lines printed, to print again on a resize (below) / 마지막에 찍은 줄. 크기가 바뀌면 다시 찍는다 (아래)
-        self.past = __import__("collections").deque(maxlen=500)
+        # the last lines printed, to print again on a resize (below) and to scroll back through (scroll())
+        # 마지막에 찍은 줄. 크기가 바뀌면 다시 찍고 (아래) 위로 스크롤해 본다 (scroll())
+        self.past = __import__("collections").deque(maxlen=5000)
+        self.back = 0               # lines scrolled back from the end (0: following it) / 끝에서 위로 올린 줄 (0: 끝을 따른다)
+        self.on_scroll = lambda: None   # the prompt's rows show it (set by run) / 입력창 줄이 그것을 보인다 (run 이 정한다)
         self.want = lambda: 1       # the rows the input takes now (set by run) / 지금 입력이 차지하는 줄 수 (run 이 정한다)
 
     @property
@@ -1266,6 +1314,7 @@ class Pinned:
             sys.__stdout__.write("\x1b[r\x1b[H\x1b[2J")
             self.row = 0
             self.past.clear()
+            self.back = 0
             self.place()
 
     def __enter__(self):
@@ -1275,10 +1324,18 @@ class Pinned:
             sys.__stdout__.write("\x1b[>4;1m")
             self.on = True
             self.clear()
+            # the mouse wheel over this pane comes here, not to tmux's copy mode (share/hivemux.tmux): there the whole
+            # pane went up and the prompt with it, while Claude Code (full screen) scrolls above its prompt
+            # 이 칸 위의 마우스 휠은 tmux 복사 모드가 아니라 여기로 온다 (share/hivemux.tmux): 거기서는 칸 전체가
+            # 올라가 입력창도 사라졌다. Claude Code (전체 화면) 는 입력창 위만 스크롤한다
+            if os.environ.get("TMUX_PANE"):
+                tmux("set", "-p", "-t", os.environ["TMUX_PANE"], "@hivemux-sdk-wheel", "1")
         return self
 
     def __exit__(self, *exc):
         if self.on:
+            if os.environ.get("TMUX_PANE"):
+                tmux("set", "-pu", "-t", os.environ["TMUX_PANE"], "@hivemux-sdk-wheel")
             self.on = False
             sys.__stdout__.write(f"\x1b[>4m\x1b[r\x1b[{self.lines()};1H\r\n")
             sys.__stdout__.flush()
@@ -1287,8 +1344,14 @@ class Pinned:
         if not self.on:
             print(plain(str(text)) if not sys.__stdout__.isatty() else text, flush=True)
             return
-        self.past.extend(str(text).split("\n"))
-        self.write(str(text).split("\n"))
+        lines = str(text).split("\n")
+        self.past.extend(lines)
+        if self.back:
+            # scrolled back: what is read stays where it is, as in Claude Code; the new lines wait below
+            # 위로 올려 보는 중: 읽던 것은 그 자리에 둔다 (Claude Code 처럼). 새 줄은 아래에서 기다린다
+            self.back = min(self.back + len(lines), len(self.past) - 1)
+            return
+        self.write(lines)
 
     def write(self, lines):
         bottom, w, buf = self.rows - self.N, cols(), "\x1b7"
@@ -1300,6 +1363,66 @@ class Pinned:
                 buf += f"\x1b[{bottom};1H\r\n{ln}{RST}"
         sys.__stdout__.write(buf + "\x1b8")
         sys.__stdout__.flush()
+
+    def view(self, back):
+        """The rows above the prompt: the printed lines that end <back> lines before the last, cut into the screen's
+        rows and put down against the prompt, as the output is when it comes (the first lines at the top when it goes
+        back that far, or when there are too few to fill it). Each row is erased just before it is drawn, inside one
+        synchronized update (the terminal shows it once it is all there), so it does not flash, and nothing goes into
+        tmux's history. Whole lines put down from the top left the rows under the last one that did not fit empty,
+        above the prompt, and erasing every row first and drawing after made it flash
+        입력창 위 줄: 마지막에서 <back> 줄 앞에서 끝나는 찍은 줄을 화면 줄로 잘라 입력창에 붙여 놓는다 (출력이 올 때처럼.
+        그만큼 위로 갔거나 채우기에 모자라면 처음 줄을 맨 위에). 줄마다 그리기 바로 전에 지우고, 한 번의 동기화된 갱신
+        안에서 하므로 (다 그려진 뒤에 보인다) 번쩍이지 않고 tmux 기록에도 들어가지 않는다. 줄을 통째로 위에서부터 놓으면
+        다 안 들어간 마지막 줄 아래가 입력창 위에 비었고, 모든 줄을 먼저 지우고 그리면 번쩍였다"""
+        bottom, w, show = self.rows - self.N, cols(), []
+        past = list(self.past)[:len(self.past) - back]
+        if back and back >= self.most_back():
+            for ln in past:
+                show += screen_rows(ln, w)
+                if len(show) >= bottom:
+                    break
+            show = show[:bottom]
+        else:
+            for ln in reversed(past):
+                show[:0] = screen_rows(ln, w)
+                if len(show) >= bottom:
+                    break
+            show = show[-bottom:]
+        buf = "\x1b[?2026h\x1b7"
+        for r in range(1, bottom + 1):
+            buf += f"\x1b[{r};1H\x1b[2K" + (show[r - 1] if r <= len(show) else "")
+        sys.__stdout__.write(buf + "\x1b8\x1b[?2026l")
+        sys.__stdout__.flush()
+        return len(show)
+
+    def most_back(self):
+        """How far back it can go: until the first line printed is at the top, the rows above the prompt full. Going
+        further left the rows under a few first lines empty, as if the output were printed again from the top
+        얼마나 위로 갈 수 있나: 처음 찍은 줄이 맨 위에 오고 입력창 위가 꽉 찰 때까지. 더 가면 처음 몇 줄 아래가 비어서,
+        출력을 위에서부터 다시 찍는 것처럼 보였다"""
+        bottom, w, used = self.rows - self.N, cols(), 0
+        for i, ln in enumerate(self.past):
+            used += max(1, -(-vis(ln) // w))
+            if used >= bottom:
+                return len(self.past) - 1 - i
+        return 0
+
+    def scroll(self, lines):
+        """Scroll back (lines > 0) or forward through what was printed, above the prompt: the mouse wheel and
+        PageUp/PageDown. At the end it follows the output again
+        찍은 것을 입력창 위에서 위로 (lines > 0) 나 아래로 스크롤한다: 마우스 휠과 PageUp/PageDown. 끝에 닿으면 다시
+        출력을 따른다"""
+        if not self.on:
+            return
+        back = max(0, min(self.back + lines, self.most_back()))
+        if back == self.back:
+            return
+        self.back = back
+        row = self.view(back)
+        if not back:
+            self.row = row
+        self.on_scroll()
 
     def again(self):
         """A resize, as Claude Code's: an empty screen, the last lines printed again at the new width and the region
@@ -1324,7 +1447,7 @@ class Pinned:
         # 한 벌이 거기 쌓였다. 채우기에 모자라면 (막 시작함, 앞 줄은 다른 프로세스의 것) 그렇게 지워 기록에 남긴다
         wipe = "".join(f"\x1b[{r};1H\x1b[2K" for r in range(1, rows + 1)) if left < 0 else "\x1b[H\x1b[2J"
         sys.__stdout__.write("\x1b[r" + wipe)
-        self.row = 0
+        self.row, self.back = 0, 0
         self.place()
         self.write(tail[::-1])
 
@@ -1397,7 +1520,7 @@ async def run(argv):
     # SDK 세션이 지어낸 이름 ("myapp-d1") 을 받아 팀원끼리 서로 찾지 못했다
     role = tmux("show", "-pqv", "-t", pane, "@hivemux-role").strip() if pane else ""
     proj = tmux("display", "-p", "-t", pane, "#{session_name}").strip() if pane else ""
-    peer = f"{proj}-{role}" if role and proj else title_of(sid, pane)
+    peer = f"{proj}-{role}" if role and proj else title_of(sid, pane)    # /rename changes it / /rename 이 바꾼다
     perm = vals.get("--permission-mode") or "auto"
 
     def options():
@@ -1539,6 +1662,16 @@ async def run(argv):
 
     menu_on = Condition(lambda: bool(menu_items()))
     keys = KeyBindings()
+
+    # PageUp/PageDown scroll above the prompt by half of it, as in Claude Code (full screen); the wheel too (WHEEL)
+    # PageUp/PageDown 은 입력창 위를 그 반씩 스크롤한다 (Claude Code 전체 화면처럼). 휠도 (WHEEL)
+    @keys.add("pageup", filter=~menu_on)
+    def _(event):
+        pin.scroll(max(1, (pin.rows - pin.N) // 2))
+
+    @keys.add("pagedown", filter=~menu_on)
+    def _(event):
+        pin.scroll(-max(1, (pin.rows - pin.N) // 2))
 
     @keys.add("enter")
     def _(event):
@@ -1696,8 +1829,25 @@ async def run(argv):
                 out = (ch.upper() if shift else ch) if alt else chr(cp)
             return ("\x1b" if alt else "") + out
 
+        # the mouse wheel (WHEEL_KEYS) scrolls back above the prompt; a key typed then goes down to the end again,
+        # as in Claude Code (not PageUp/PageDown, which scroll too, a focus report or a cursor position report, which
+        # prompt_toolkit asks for itself)
+        # 마우스 휠 (WHEEL_KEYS) 은 입력창 위를 스크롤한다. 그때 키를 치면 다시 끝으로 내려간다 (Claude Code 처럼.
+        # 역시 스크롤하는 PageUp/PageDown, 포커스 알림, prompt_toolkit 이 직접 묻는 커서 위치 답은 아니다)
+        cpr = re.compile(r"\x1b\[\d+;\d+R|\x1b\[[56](;\d+)?~|\x1b\[[IO]")
+
+        def wheel(data):
+            steps = [3 if m.group(1) == "1" else -3 for m in WHEEL_KEYS.finditer(data)]
+            data = WHEEL_KEYS.sub("", data)
+            if WHEEL[0]:
+                for n in steps:
+                    WHEEL[0](n)
+                if data and cpr.sub("", data):
+                    WHEEL[0](None)
+            return data
+
         feed = Vt100Parser.feed
-        Vt100Parser.feed = lambda self, data: feed(self, modkey.sub(plain, reports.sub("", data)))
+        Vt100Parser.feed = lambda self, data: feed(self, modkey.sub(plain, reports.sub("", wheel(data))))
         Vt100Parser._hm_reports = True
 
     @keys.add("escape", "enter")
@@ -1742,6 +1892,9 @@ async def run(argv):
         text, at = st["flash"]
         if time.time() - at < (1.5 if text.startswith("Press Ctrl-C") else 3):
             s = f"{GRAY}{text}"
+        elif pin.back:
+            s = f"{GRAY}↑ " + tr(f"{pin.back}줄 위를 보는 중 · 휠을 내리거나 PageDown, 글을 치면 아래로",
+                                 f"{pin.back} lines up · wheel down, PageDown or type to go back down")
         elif st["bash"]:
             s = f"{PINK}! for bash mode{GRAY} · " + tr("이 폴더에서 셸 명령을 돌립니다", "runs a shell command in this folder")
         else:
@@ -2073,8 +2226,20 @@ async def run(argv):
                         "user are still unanswered, show them again word for word. Do not catch up on everything first: find and read only the lines the next step needs. If nothing is left, wait.")
         tx.note("", f"{GRAY}✻ " + tr("새 대화로 시작합니다 (노트를 읽고 이어 갑니다)", "Starting a fresh conversation (it reads the notes and goes on)") + RST)
 
+    def same_again():
+        """Connect again on the same conversation. With nothing said yet it has no transcript and a resume dies ("No
+        conversation found"): a new one under the same id then
+        같은 대화로 다시 연결한다. 아직 말이 없으면 기록이 없어 재개가 죽는다 ("No conversation found"): 그때는 같은
+        ID 로 새로"""
+        r = st.get("sdk_sid", "")
+        resume[0] = r if r and transcript_of(r) else ""
+        if not resume[0] and not sid:
+            own[0] = r or (tmux("show", "-pqv", "-t", pane, "@claude_session").strip() if pane else "")
+        st["clear"] = True
+
     async def slash(client, text):
         """True when handled here / 여기서 처리했으면 True"""
+        nonlocal title, peer           # /rename
         cmd, _, arg = text.strip().partition(" ")
         arg = arg.strip()
         if cmd == "/help":
@@ -2100,8 +2265,7 @@ async def run(argv):
                 # the SDK takes the effort at the start only: connect again on the same conversation
                 # SDK 는 effort 를 시작할 때만 받는다: 같은 대화로 다시 연결한다
                 effort[0] = arg
-                resume[0] = st.get("sdk_sid", "")
-                st["clear"] = True
+                same_again()
                 tx.reply(f"Set effort level to {BOLD}{arg}{RST}" + GRAY + tr(" (같은 대화로 다시 연결합니다)", " (connecting again on the same conversation)") + RST)
             else:
                 tx.reply(f"{GRAY}Effort: {effort[0] or tr('기본', 'default')} · /effort low|medium|high|xhigh|max{RST}")
@@ -2115,6 +2279,39 @@ async def run(argv):
             else:
                 tx.reply(GRAY + tr("이 프로젝트의 구독을 아직 쓸 수 없어 돌아가지 않습니다 (한도가 풀리면 저절로 돌아갑니다)",
                                    "Not going back: this project's subscription can't be used yet (it goes back by itself once it can)") + RST)
+        elif cmd == "/rename":
+            # as Claude Code's /rename, and what the sidebar sends (bin/hivemux-rename): it was passed on to Claude
+            # as a question, so the name others find this session by stayed the old one. Claude takes the name at
+            # the start only: connect again on the same conversation
+            # Claude Code 의 /rename 처럼. 사이드바도 이것을 보낸다 (bin/hivemux-rename): Claude 에 질문으로 넘어가
+            # 다른 세션이 찾는 이름이 옛 이름으로 남았다. Claude 는 이름을 시작할 때만 받는다: 같은 대화로 다시 연결한다
+            name = " ".join(arg.split())
+            if not name:
+                tx.reply(f"{GRAY}{tr('이름', 'Name')}: {title or '-'} · /rename <{tr('이름', 'name')}>{RST}")
+            elif st["busy"]:
+                tx.reply(GRAY + tr("일하는 중에는 바꿀 수 없습니다 (Esc 로 멈춘 뒤)", "Not while it works (Esc first)") + RST)
+            else:
+                title = name
+                if not role:
+                    peer = name
+                if pane:
+                    tmux("set", "-p", "-t", pane, "@claude_name", name)
+                    tmux("set", "-p", "-t", pane, "@claude_title", name)
+                    tmux("set", "-pu", "-t", pane, "@claude_rename_pending")
+                set_title(name)
+                # in the transcripts as Claude Code keeps it, so the name stays on going back to Claude Code
+                # Claude Code 처럼 기록에 적는다. Claude Code 로 돌아가도 이름이 남는다
+                for s_ in {sid, st.get("sdk_sid", "")} - {""}:
+                    path = transcript_of(s_)
+                    if path:
+                        try:
+                            with open(path, "a") as f:
+                                f.write(json.dumps({"type": "custom-title", "customTitle": name, "sessionId": s_},
+                                                   ensure_ascii=False) + "\n")
+                        except OSError:
+                            pass
+                same_again()
+                tx.reply(f"Session renamed to: {BOLD}{name}{RST}")
         elif cmd in ("/exit", "/quit"):
             st["done"] = True
         elif cmd == "/clear":
@@ -2146,6 +2343,8 @@ async def run(argv):
         return sum(-(-(get_cwidth(ln) + 1) // w) for ln in session.default_buffer.text.split("\n"))
 
     pin.want = input_rows
+    pin.on_scroll = session.app.invalidate      # the row under the prompt says so / 입력창 아래 줄이 알린다
+    WHEEL[0] = lambda n: pin.scroll(n if n is not None else -pin.back)
     # before each drawing, not on a text change: Esc, Ctrl+C and sending empty the input without one
     # 글이 바뀔 때가 아니라 그릴 때마다: Esc, Ctrl+C, 보내기는 글이 바뀐다는 알림 없이 입력을 비운다
     session.app.before_render += lambda app: None if app.is_done else pin.fit_input(app)
