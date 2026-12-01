@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.100 — 2026-12-01
 
 - API terminal: the name others find a session by (a team lead asked to message "wooriga-perf") stayed an old
   one: the name given in the sidebar was shown but not passed on, and `/rename`, which the sidebar sends, went to
