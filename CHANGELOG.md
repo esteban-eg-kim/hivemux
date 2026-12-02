@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.101 — 2026-12-02
 
 - Teams: adding a role can be talked through with the team assistant. **Make it with AI** in the add form opens
   its panel for that one role: say what it should do, and it settles the role with you from the team and the
