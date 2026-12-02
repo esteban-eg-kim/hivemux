@@ -169,16 +169,19 @@ brew install esteban-eg-kim/tap/hivemux
 hivemux setup
 ```
 
-`hivemux setup`은 세 가지를 묻고, 기본값은 모두 "예"입니다. Ghostty가 아직 없으면 하나를 더 묻습니다.
+`hivemux setup` 은 해당하는 것만 최대 여섯 가지를 묻습니다. Enter 만 누르면 기본값입니다(대문자: `[Y/n]` 은 예, `[y/N]` 은 아니오).
 
-| 질문 | 바뀌는 것 |
-|---|---|
-| Ghostty 설치 | `brew install --cask ghostty`. Linux는 [Linux](#linux) 참고 (`--yes`로는 설치하지 않음) |
-| 권장 키 사용 | 접두키 `Ctrl+A` (Claude Code가 `Ctrl+B`를 씀), `\|` `-` 분할 |
-| Ghostty를 tmux에 연결 | Ghostty 설정에 `command = hivemux-attach` |
-| 모든 세션 Remote Control | `~/.claude/settings.json`의 `remoteControlAtStartup` |
+| 질문 | 기본값 | 바뀌는 것 |
+|---|---|---|
+| 빠진 패키지 설치 (Linux, 빠진 것이 있을 때만) | 예 | 패키지 관리자로 tmux, jq, git, perl |
+| 권장 키 사용 | 예 | 접두키 `Ctrl+A` (Claude Code 가 `Ctrl+B` 를 씀. 줄 처음으로 가려면 `Ctrl+A` 를 두 번), `\|` `-` 분할 |
+| 이 컴퓨터의 모든 Claude Code 세션 Remote Control (hivemux 밖도) | 아니오 | `~/.claude/settings.json` 의 `remoteControlAtStartup`. `--remote` 는 묻지 않고 켭니다 (나중에도 `hivemux setup --remote`) |
+| Ghostty 설치 (없을 때만) | 예 | `brew install --cask ghostty`. `--yes` 로는 설치하지 않습니다. Homebrew 가 없으면 대신 ghostty.org/download 를 엽니다. Linux 는 [Linux 에 설치](#linux) 참고 |
+| Ghostty 창을 tmux 안에서 열기 | 예 | Ghostty 설정에 `command = hivemux-attach`, Option 을 Alt 로 (`macos-option-as-alt`), 다시 켜도 창이 돌아옴 (`window-save-state`), 창을 닫을 때 확인 안 함 (`confirm-close-surface = false`) |
+| 다른 터미널도 hivemux 로 열기 (iTerm2, WezTerm, kitty, Alacritty, 기본 터미널 앱에서 setup 을 돌릴 때만) | 아니오 | [다른 터미널](#다른-터미널) 참고 |
+| 사용 통계: 기능별 사용 횟수도 보내기 | 아니오 | 익명 하루 핑은 어느 쪽이든 켜져 있습니다. [개인정보](#사용-통계) 참고 |
 
-tmux-resurrect와 tmux-continuum도 받아 옵니다. 이미 `~/.tmux/plugins`에 있으면 그것을 씁니다. Claude Code 훅 열한 개도 등록합니다. `hivemux doctor`로 전체를 점검할 수 있습니다. `--yes`는 기본값으로 진행하고, `--no-keys`, `--no-ghostty`, `--no-remote`는 해당 부분을 건너뜁니다. 화면 언어는 셸 언어로 정해지고, `--lang=en` 또는 `--lang=ko`로 바꿀 수 있습니다. 설치한 뒤에는 사이드바 오른쪽 클릭 메뉴의 "설정"에서 바꿉니다. 끝나면 Ghostty를 열고, 처음 설치했다면 첫 창이 프로젝트 폴더를 묻습니다. 명령을 몰라도 바로 시작할 수 있습니다.
+tmux-resurrect와 tmux-continuum도 받아 옵니다. 이미 `~/.tmux/plugins`에 있으면 그것을 씁니다. Claude Code 훅 열한 개도 등록합니다. `hivemux doctor`로 전체를 점검할 수 있습니다. `--yes`는 기본값으로 진행하고, `--no-keys`, `--no-ghostty`, `--no-remote`는 해당 부분을 건너뛰고, `--remote`는 묻지 않고 Remote Control을 켭니다. 화면 언어는 셸 언어로 정해지고, `--lang=en` 또는 `--lang=ko`로 바꿀 수 있습니다. 설치한 뒤에는 사이드바 오른쪽 클릭 메뉴의 "설정"에서 바꿉니다. 끝나면 Ghostty를 열고, 처음 설치했다면 첫 창이 프로젝트 폴더를 묻습니다. 명령을 몰라도 바로 시작할 수 있습니다.
 
 **dotfile을 저장소로 관리할 때.** `~/.tmux.conf`, `~/.zshrc`, 터미널 설정, `~/.claude/settings.json`이 심볼릭 링크라면(stow, yadm, chezmoi, home-manager…) 링크는 그대로 둡니다. hivemux 블록은 링크가 가리키는 파일에 들어갑니다. 블록은 이 컴퓨터의 hivemux를 `~/.local/share/hivemux/current`(setup이 설치 위치로 만드는 링크)로 부릅니다. 그래서 dotfile을 함께 쓰는 컴퓨터마다 같은 줄이 맞게 돌고(git이든 Homebrew든, Mac이든 Linux든), hivemux가 없는 컴퓨터에서는 아무 일도 하지 않습니다. tmux는 평소대로 시작하고, 터미널은 내 셸을 열고, 훅은 조용히 넘어갑니다. 링크를 만들려면 컴퓨터마다 `hivemux setup`을 한 번 실행하세요.
 
@@ -218,7 +221,7 @@ hivemux는 하루에 한 번 새 버전을 확인합니다. 새 버전이 나오
 
 ## 처음 쓰는 순서
 
-1. Ghostty를 엽니다. 이미 tmux 안이고, 왼쪽에 사이드바가 있습니다. 처음 설치한 직후에는 폴더 고르기 창이 첫 프로젝트를 묻습니다. 폴더를 고르고 `Enter`를 누르면 그 폴더에서 Claude가 시작됩니다.
+1. Ghostty를 엽니다. 이미 tmux 안이고, 왼쪽에 사이드바가 있습니다. 처음 설치한 직후에는 폴더 고르기 창이 첫 프로젝트를 묻습니다. `Enter`로 폴더 안에 들어가고, `Tab`을 누르면 들어와 있는 폴더에서 Claude가 시작됩니다.
 2. `hm ~/code/api`를 입력하거나 오른쪽 클릭 → 새 프로젝트를 고르면 api 프로젝트가 열리고 1번 창에서 Claude가 실행됩니다.
 3. `hm ~/code/web`을 입력하면 두 번째 프로젝트가 열립니다. 첫 번째는 계속 일합니다.
 4. 사이드바를 보다가 `Option+0`으로 기다리는 작업으로 갑니다(Linux에서는 `Option` 대신 늘 `Alt`).
@@ -235,7 +238,7 @@ hivemux는 하루에 한 번 새 버전을 확인합니다. 새 버전이 나오
 | 오른쪽 클릭 | 메뉴. 작업 줄: 이동, 이름 바꾸기, 위/아래로 옮기기, 이 Claude 퇴근, Claude 닫기, 새 Claude, 새 프로젝트. 퇴근한(흐린) 줄: 출근, 이동, Claude 닫기. 프로젝트 이름 줄: 이름 바꾸기, 팀, 프로젝트 닫기, 이 프로젝트 계정, 이 프로젝트 퇴근·출근, 새 Claude, 새 프로젝트. 빈 곳: 새 프로젝트. 모든 메뉴 맨 아래에 경로 열기, 포트 목록, 벌 사무실, 페이지, (빈 곳이면 모두 퇴근·출근하기), Claude 업데이트, hivemux 업데이트, 계정 전환, 원격 연결, 사이드바 폭, 설정. 마우스나 `↑↓` `Enter`, 괄호 안 글자로 고르고 `Esc`로 닫기. 묻는 팝업은 처음에 취소가 골라져 있어 `Enter`만으로는 확인되지 않음 |
 | 메뉴 → 팀… | 벌 사무실 창의 그 프로젝트 팀 화면: 팀을 꾸리고, 켜고 끄고, 리드에게 목표를 보냄 ([팀](#팀) 참고) |
 | 메뉴 → Claude 닫기 | 확인을 받은 뒤 그 Claude를 닫음: 그 칸, 또는 남는 것이 없으면 창까지. 프로젝트의 마지막 창은 셸을 남김. `/exit`처럼 다시 띄우지 않고, 대화는 `claude --resume`으로 이어갈 수 있음 |
-| 메뉴 → 새 프로젝트 | 가운데 폴더 탐색 창: `Enter`는 고른 폴더에서 시작 (`hm`과 같음), `→` / `←`는 폴더 안 / 상위로, 글자를 치면 걸러 보기, `Ctrl+N`은 새 폴더 |
+| 메뉴 → 새 프로젝트 | 가운데 폴더 탐색 창: `Enter` / `→`는 폴더 안으로, `←`는 상위로, `Tab`은 들어와 있는 폴더에서 시작 (`hm`과 같음), 글자를 치면 걸러 보기, `Ctrl+N`은 새 폴더 |
 | 메뉴 → 사이드바 폭 | 좁게 24 / 보통 32 / 넓게 44 또는 직접 정한 폭. Enter로 한 번 적용 |
 | 메뉴 → 설정 | 언어 (한국어 / English), 테마 (그래파이트: 회색 판, 프리즘: 프로젝트마다 제 색), 애니메이션, 알림, 사이드바 폭, 폭 끌기 (실시간 또는 놓을 때), 경로 열기 편집기, 이 컴퓨터 이름(벌 사무실과 원격 화면에 보임). 바로 적용되고 저장됨 |
 | Claude 줄 / 프로젝트 이름 줄 끌기 | 작업 순서 / 프로젝트 순서 바꾸기 |

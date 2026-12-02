@@ -2,14 +2,18 @@
 """New-project folder picker (runs inside tmux display-popup, opened by `hm --ask`).
 새 프로젝트 폴더 고르기 (tmux display-popup 안에서 실행, `hm --ask` 가 연다).
 
-  hivemux-new-project-ui <client> [dir]
+  hivemux-new-project-ui <client> [dir] [--welcome]
 
-Opens the parent of [dir] with [dir] selected, and starts the chosen folder with `hm`.
-[dir] 의 상위 폴더를 열고 [dir] 를 골라 둔 채 시작하며, 고른 폴더를 `hm` 으로 연다.
+Opens the parent of [dir] with [dir] selected (the home folder itself when [dir] is it), and starts the chosen folder
+with `hm`. Enter goes into a folder, as people press it by habit; a project starts in the folder you are in with Tab, or
+Enter on the top row "Start here". --welcome: the first window after install; Esc then says where New project is.
+[dir] 의 상위 폴더를 열고 [dir] 를 골라 둔다 (홈 폴더면 홈 폴더 자체를). 고른 폴더를 `hm` 으로 연다. Enter 는 버릇대로
+폴더 안으로 들어가고, 프로젝트는 들어와 있는 폴더에서 Tab 이나 맨 위 "여기서 시작" 줄의 Enter 로 시작한다. --welcome: 설치 뒤 첫 창. 그때 Esc 는
+새 프로젝트가 어디 있는지 알린다.
   ↑↓ / Ctrl+P N   select / 고르기            type     filter / 걸러 보기
-  Enter           start a project here / 이 폴더로 시작
-  → / Tab         go into the folder / 폴더 안으로     ← / Backspace   parent / 상위 폴더
-  Ctrl+N          new folder / 새 폴더        Esc      close / 닫기
+  Enter / →       go into the folder / 폴더 안으로 (on "Start here": start / "여기서 시작" 에서는 시작)
+  Tab             start a project in the folder you are in / 들어와 있는 폴더로 시작
+  ← / Backspace   parent / 상위 폴더          Ctrl+N   new folder / 새 폴더        Esc   close / 닫기
   mouse: click selects, double-click goes in / 마우스: 클릭은 고르기, 더블클릭은 폴더 안으로
 """
 import os, re, subprocess, sys, time
@@ -18,6 +22,7 @@ from hivemux_popup import (tmux, tr, TEXT, T2, T3, ACC, OK, SEL_BG, BG, RULE, RS
 
 
 CLIENT = sys.argv[1] if len(sys.argv) > 1 else ""
+WELCOME = "--welcome" in sys.argv[3:]
 HOME = os.path.expanduser("~")
 HM = os.path.join(os.path.dirname(os.path.realpath(__file__)), "hm")
 
@@ -47,7 +52,11 @@ def subdirs(path, hidden):
 def main():
     start = os.path.expanduser(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2] else HOME
     start = os.path.abspath(start)
-    if os.path.isdir(start) and start != "/":
+    # the home folder: inside it, a project folder under it selected (its parent, /Users, is never the place)
+    # 홈 폴더: 그 안에서, 아래 프로젝트 폴더를 골라 둔다 (그 상위 /Users 는 고를 곳이 아니다)
+    if start in (HOME, os.path.realpath(HOME)):
+        cwd, want = HOME, (subdirs(HOME, False)[0] or [""])[0]
+    elif os.path.isdir(start) and start != "/":
         cwd, want = os.path.dirname(start), os.path.basename(start)
     else:
         cwd, want = (start if os.path.isdir(start) else HOME), ""
@@ -133,7 +142,8 @@ def main():
             if naming:
                 hint = f"{fg(TEXT)}Enter{fg(T3)} {tr('만들기', 'create')}   {fg(TEXT)}Esc{fg(T3)} {tr('취소', 'cancel')}"
             else:
-                hint = (f"{fg(TEXT)}Enter{fg(T3)} {tr('시작', 'start')}  {fg(TEXT)}→{fg(T3)} {tr('들어가기', 'open')}  "
+                on_here = items[sel][0] == "here"
+                hint = (f"{fg(TEXT)}Enter{fg(T3)} {tr('시작', 'start') if on_here else tr('들어가기', 'open')}  {fg(ACC)}{BOLD}Tab{RST}{bg(BG)}{fg(T3)} {tr('여기서 시작', 'start here')}  "
                         f"{fg(TEXT)}←{fg(T3)} {tr('상위', 'up')}  {fg(TEXT)}^N{fg(T3)} {tr('새 폴더', 'new folder')}  "
                         f"{fg(TEXT)}Esc{fg(T3)} {tr('닫기', 'close')}")
             buf.append(f"\x1b[{rows};1H  " + (msg or hint) + RST)
@@ -154,8 +164,12 @@ def main():
                 kind, n = items[sel]
 
                 def enter(d):
+                    # the first folder in it selected, so Enter goes on down; "Start here" when it has none
+                    # 그 안의 첫 폴더를 골라 둔다 (Enter 로 계속 들어가게). 폴더가 없으면 "여기서 시작"
                     nonlocal cwd, sel, top, q
                     cwd, sel, top, q = d, 0, 0, ""
+                    if subdirs(d, False)[0]:
+                        sel = 3 if d != "/" else 2
 
                 def go_up():
                     nonlocal want
@@ -167,7 +181,7 @@ def main():
                     return cwd if kind in ("here", "new") else os.path.dirname(cwd) if kind == "up" else os.path.join(cwd, n)
 
                 def create(nm):
-                    nonlocal naming, q, want, msg
+                    nonlocal naming, q, msg
                     nm = nm.strip()
                     warn = fg((245, 165, 36))
                     if not nm or "/" in nm or nm in (".", ".."):
@@ -180,8 +194,9 @@ def main():
                         except OSError as e:
                             msg = warn + e.strerror
                             return
-                        naming, q, want = False, "", nm      # select the new folder / 새 폴더를 골라 둔다
-                        msg = f"{fg(OK)}{tr('만들었습니다', 'Created')}: {nm}/  {fg(T3)}{tr('Enter 로 이 폴더에서 시작', 'Enter starts it')}"
+                        naming = False
+                        enter(os.path.join(cwd, nm))         # into the new folder, "Start here" selected / 새 폴더 안으로, "여기서 시작" 을 골라 둔다
+                        msg = f"{fg(OK)}{tr('만들었습니다', 'Created')}: {nm}/  {fg(T3)}{tr('Enter 나 Tab 으로 여기서 시작', 'Enter or Tab starts here')}"
 
                 m = re.match(r"\x1b\[<(\d+);(\d+);(\d+)([Mm])", ch)
                 if m:
@@ -222,6 +237,10 @@ def main():
                     continue
 
                 if ch in ("\x1b", "\x03"):
+                    if WELCOME:
+                        tmux("display-message", "-c", CLIENT, "-d", "8000", tr(
+                            "프로젝트는 언제든: 사이드바 빈 곳 오른쪽 클릭 → 새 프로젝트… (또는 hm ~/폴더)",
+                            "Start a project any time: right-click an empty spot in the sidebar → New project… (or hm ~/folder)"))
                     return
                 if ch in ("\x1b[A", "\x10", "\x1bOA"):
                     sel -= 1
@@ -233,11 +252,13 @@ def main():
                     sel -= list_h
                 elif ch == "\x1b[6~":
                     sel += list_h
-                elif ch in ("\x1b[C", "\x1bOC", "\t"):
+                elif ch in ("\x1b[C", "\x1bOC"):
                     if kind == "dir":
                         enter(os.path.join(cwd, n))
                     elif kind == "up":
                         go_up()
+                elif ch == "\t":                         # Tab: start in the folder you are in (the top line) / 들어와 있는 폴더 (맨 위 줄) 로 시작
+                    chosen = cwd
                 elif ch in ("\x1b[D", "\x1bOD") or (ch in ("\x7f", "\x08") and not q):
                     go_up()
                 elif ch in ("\r", "\n"):
@@ -248,6 +269,8 @@ def main():
                             naming, name = True, ""
                     elif kind == "up":
                         go_up()
+                    elif kind == "dir":                 # Enter goes in, as pressed by habit / Enter 는 버릇대로 안으로
+                        enter(os.path.join(cwd, n))
                     else:
                         chosen = target()
                 elif ch in ("\x7f", "\x08", "\x15") or (ch.isprintable() and not ch.startswith("\x1b")):

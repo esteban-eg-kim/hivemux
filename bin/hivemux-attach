@@ -169,7 +169,7 @@ fi
 WELCOME="${XDG_DATA_HOME:-$HOME/.local/share}/hivemux/welcome"
 if [ -e "$WELCOME" ] && me="$(tty 2>/dev/null)"; then
   rm -f "$WELCOME"
-  t run-shell -b "for i in \$(seq 1 50); do $TMUX_BIN ${HIVEMUX_SOCKET:+-L $HIVEMUX_SOCKET} list-clients -F '##{client_name}' | grep -qxF '$me' && break; sleep 0.1; done; sleep 0.5; '$HM_BIN/hm' --ask '$me'"
+  t run-shell -b "for i in \$(seq 1 50); do $TMUX_BIN ${HIVEMUX_SOCKET:+-L $HIVEMUX_SOCKET} list-clients -F '##{client_name}' | grep -qxF '$me' && break; sleep 0.1; done; sleep 0.5; '$HM_BIN/hm' --ask '$me' '' --welcome"
 fi
 [ -n "$pick" ] && exec "$TMUX_BIN" ${HIVEMUX_SOCKET:+-L "$HIVEMUX_SOCKET"} attach-session -t "=$pick"
 # No session to join: a new one. It was not restored, so it must not autosave over the snapshot

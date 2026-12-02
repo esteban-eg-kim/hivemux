@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+- New project: `Enter` goes into the selected folder, as it is pressed by habit, and `Tab` starts the folder you are
+  in (as does `Enter` on **▶ Start here** at the top). Going into a folder selects its first folder; a new folder
+  (`Ctrl+N`) is gone into at once. The first window after install opens in your home folder, not above it, and
+  closing it with `Esc` says where New project is.
+- Setup: Remote Control is no longer on by default. It is Claude Code's own setting for every session on the
+  computer, also outside hivemux, and the question now says so; `--remote` turns it on without asking.
+- Setup: it says when Claude Code is not logged in yet (run `claude` once). The first window otherwise showed
+  Claude's login screen while the sidebar said "no Claude".
+- Docs: the setup questions as they are (up to six, each with its default and what it changes, Ghostty's other
+  settings too).
+- Setup: `hivemux` and `hm` work in the terminal you installed from. The PATH it adds is read by new shells only,
+  so right after `curl … | bash` both were "command not found". When `~/.local/bin` is in your PATH (Claude Code's
+  installer puts it there) setup links the two there; otherwise it says to run `exec $SHELL -l` or open a new tab.
+  `hivemux uninstall` removes the links.
+- API terminal: scrolled up, typing no longer jumps down to the end. The message you scrolled to stays in view
+  while you write the reply under it, and a taller input keeps it there too; sending goes down to the end, where
+  your line and its answer appear.
+
 ## 0.1.101 — 2026-12-02
 
 - Teams: adding a role can be talked through with the team assistant. **Make it with AI** in the add form opens

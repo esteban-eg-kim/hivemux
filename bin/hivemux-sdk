@@ -1312,10 +1312,21 @@ class Pinned:
         old = self.rows - self.N
         self.n = n
         bottom = self.rows - self.N
-        if self.row > bottom > 0:
-            sys.__stdout__.write(f"\x1b[{old};1H" + "\n" * (self.row - bottom))
-            self.row = bottom
-        self.place()
+        if self.back:
+            # scrolled back (typing does not go down): the rows seen are drawn again over the new region, not pushed
+            # up into tmux's history
+            # 위로 올려 보는 중 (글을 쳐도 내려가지 않는다): 보던 줄을 새 영역에 다시 그린다. tmux 기록으로 밀어 올리지 않는다
+            self.row = min(self.row, bottom)
+            self.place()
+            self.back = min(self.back, self.most_back())
+            row = self.view(self.back)
+            if not self.back:
+                self.row = row
+        else:
+            if self.row > bottom > 0:
+                sys.__stdout__.write(f"\x1b[{old};1H" + "\n" * (self.row - bottom))
+                self.row = bottom
+            self.place()
         app.renderer.reset()
         app._request_absolute_cursor_position()
 
@@ -1872,21 +1883,16 @@ async def run(argv):
                 out = (ch.upper() if shift else ch) if alt else chr(cp)
             return ("\x1b" if alt else "") + out
 
-        # the mouse wheel (WHEEL_KEYS) scrolls back above the prompt; a key typed then goes down to the end again,
-        # as in Claude Code (not PageUp/PageDown, which scroll too, a focus report or a cursor position report, which
-        # prompt_toolkit asks for itself)
-        # 마우스 휠 (WHEEL_KEYS) 은 입력창 위를 스크롤한다. 그때 키를 치면 다시 끝으로 내려간다 (Claude Code 처럼.
-        # 역시 스크롤하는 PageUp/PageDown, 포커스 알림, prompt_toolkit 이 직접 묻는 커서 위치 답은 아니다)
-        cpr = re.compile(r"\x1b\[\d+;\d+R|\x1b\[[56](;\d+)?~|\x1b\[[IO]")
-
+        # the mouse wheel (WHEEL_KEYS) scrolls back above the prompt. Typing leaves it where it is, so a reply can be
+        # written while the message it answers is in view; sending goes down to the end (see the prompt loop)
+        # 마우스 휠 (WHEEL_KEYS) 은 입력창 위를 스크롤한다. 글을 쳐도 그 자리에 머문다: 답할 메시지를 보면서 답을 쓸 수
+        # 있게. 보내면 끝으로 내려간다 (입력 반복 참고)
         def wheel(data):
             steps = [3 if m.group(1) == "1" else -3 for m in WHEEL_KEYS.finditer(data)]
             data = WHEEL_KEYS.sub("", data)
             if WHEEL[0]:
                 for n in steps:
                     WHEEL[0](n)
-                if data and cpr.sub("", data):
-                    WHEEL[0](None)
             return data
 
         feed = Vt100Parser.feed
@@ -1936,8 +1942,8 @@ async def run(argv):
         if time.time() - at < (1.5 if text.startswith("Press Ctrl-C") else 3):
             s = f"{GRAY}{text}"
         elif pin.back:
-            s = f"{GRAY}↑ " + tr(f"{pin.back}줄 위를 보는 중 · 휠을 내리거나 PageDown, 글을 치면 아래로",
-                                 f"{pin.back} lines up · wheel down, PageDown or type to go back down")
+            s = f"{GRAY}↑ " + tr(f"{pin.back}줄 위를 보는 중 · 휠을 내리거나 PageDown 으로 아래로 · 보내면 끝으로",
+                                 f"{pin.back} lines up · wheel down or PageDown to go back · sending goes to the end")
         elif st["bash"]:
             s = f"{PINK}! for bash mode{GRAY} · " + tr("이 폴더에서 셸 명령을 돌립니다", "runs a shell command in this folder")
         else:
@@ -2456,6 +2462,10 @@ async def run(argv):
                         was_bash, st["bash"] = st["bash"], False
                         if not text or not text.strip():
                             continue
+                        # sent while scrolled back: down to the end, where the line and its answer go
+                        # 위로 올려 둔 채 보냄: 끝으로 내려간다. 보낸 줄과 답이 거기 찍힌다
+                        if pin.back:
+                            pin.scroll(-pin.back)
                         if was_bash:
                             await shell(text.strip())
                             continue

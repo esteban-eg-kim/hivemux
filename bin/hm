@@ -29,7 +29,7 @@ if [ "$1" = --ask ]; then
     "$here/hivemux-modal" "$2" -E -w "$w" -h "$h" -b rounded \
       -T "#[fg=#e6e9ef,bold] $(say "새 프로젝트" "New project") #[fg=#626a78,nobold]· $(say "폴더 고르기" "pick a folder") " \
       -S "fg=#5aa9ff" -s "bg=#1e2128" \
-      "$(printf '%q ' "$here/hivemux-new-project-ui" "$2" "${3:-$HOME}")" 2>/dev/null || true   # cancel (Esc) is not an error / 취소(Esc)도 정상 종료
+      "$(printf '%q ' "$here/hivemux-new-project-ui" "$2" "${3:-$HOME}" ${4:+"$4"})" 2>/dev/null || true   # cancel (Esc) is not an error / 취소(Esc)도 정상 종료
   else
     start="${3:+$(dirname "$3")}"; start="${start:-$HOME}/"; start="${start/#$HOME/~}"
     t command-prompt -t "$2" -I "$start" -p "$(say "프로젝트 폴더:" "Project folder:")" \

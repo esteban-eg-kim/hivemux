@@ -480,20 +480,22 @@ brew install esteban-eg-kim/tap/hivemux
 hivemux setup
 ```
 
-`hivemux setup` asks three questions (all default to yes), and a fourth when
-Ghostty is not installed yet:
+`hivemux setup` asks up to six questions, only the ones that apply. Enter takes the default (the capital letter: `[Y/n]` is yes, `[y/N]` is no).
 
-| Question | What it changes |
-|---|---|
-| Install Ghostty | `brew install --cask ghostty`; on Linux see [Linux](#linux) (not with `--yes`) |
-| Recommended keys | prefix `Ctrl+A` (Claude Code uses `Ctrl+B`), `\|` / `-` splits |
-| Ghostty attaches to tmux | `command = hivemux-attach` in Ghostty config |
-| Remote Control for all sessions | `remoteControlAtStartup` in `~/.claude/settings.json` |
+| Question | Default | What it changes |
+|---|---|---|
+| Install missing packages (Linux, only when some are missing) | yes | tmux, jq, git, perl with the package manager |
+| Recommended keys | yes | prefix `Ctrl+A` (Claude Code uses `Ctrl+B`; press `Ctrl+A` twice to go to the start of a line), `\|` / `-` splits |
+| Remote Control for all Claude Code sessions on this computer, also outside hivemux | no | `remoteControlAtStartup` in `~/.claude/settings.json`. `--remote` turns it on without asking (also later: `hivemux setup --remote`) |
+| Install Ghostty (only when it is missing) | yes | `brew install --cask ghostty`; never with `--yes`. Without Homebrew, it opens ghostty.org/download instead. On Linux, see [Install on Linux](#linux) |
+| Ghostty windows open inside tmux | yes | in the Ghostty config: `command = hivemux-attach`, Option as Alt (`macos-option-as-alt`), windows come back after a restart (`window-save-state`), no confirmation when closing a window (`confirm-close-surface = false`) |
+| Another terminal opens hivemux too (only when setup runs in iTerm2, WezTerm, kitty, Alacritty or Terminal.app) | no | see [Other terminals](#other-terminals) |
+| Usage stats: also share how often each feature is used | no | the anonymous daily ping is on either way; see [Privacy](#usage-stats) |
 
 It also downloads tmux-resurrect and tmux-continuum (or uses yours from
 `~/.tmux/plugins`) and registers eleven Claude Code hooks. Run `hivemux doctor` to
 check everything. Use `--yes` to accept defaults, `--no-keys`, `--no-ghostty`,
-`--no-remote` to skip parts. The screen language follows your shell; pick it with
+`--no-remote` to skip parts, `--remote` to turn Remote Control on without asking. The screen language follows your shell; pick it with
 `--lang=en` or `--lang=ko`, and change it later in the sidebar's right-click menu → Settings.
 When it is done it opens Ghostty, and on a first install the first window asks for a
 project folder, so you can start without typing a command.
@@ -575,8 +577,8 @@ the install command again (git install). Claude Code itself: right-click → Upd
 ## Quick start
 
 1. Open Ghostty. You are inside tmux; the sidebar is on the left. Right after the
-   install, a folder picker asks for your first project: pick a folder, press `Enter`,
-   and Claude starts in it.
+   install, a folder picker asks for your first project: `Enter` goes into a folder,
+   and `Tab` starts Claude in the folder you are in.
 2. `hm ~/code/api` (or right-click → New project) opens project **api** with Claude running in window 1.
 3. `hm ~/code/web` opens a second project. The first keeps working.
 4. Watch the sidebar. `Option+0` takes you to whatever is waiting for you (on Linux, `Alt` for `Option` throughout).
@@ -593,7 +595,7 @@ the install command again (git install). Claude Code itself: right-click → Upd
 | right click | menu. On a task: go to, rename, move up/down, clock this Claude out, close Claude, new Claude, new project. On a clocked-out (dimmed) Claude: clock in, go to, close Claude. On a project name: rename, Team…, close project, account for this project, clock this project out / in, new Claude, new project. On empty space: new project. Every menu ends with Open path…, Ports…, Bee office, Pages…, (on empty space: Clock everyone out / in…), Update Claude…, Update hivemux…, Switch account…, Connect to…, Sidebar width… and Settings. Choose with the mouse, `↑↓` `Enter` or the letter shown; `Esc` closes. A popup that asks starts on Cancel, so `Enter` alone never confirms |
 | menu → Team… | the project's team page in the bee office window: set up, start and stop a team, send the lead a goal (see [Teams](#teams)) |
 | menu → Close Claude | asks, then closes that Claude: its pane, or its window when nothing else is in it; a project's last window keeps its shell. Not resumed again, like `/exit`; `claude --resume` still continues the conversation |
-| menu → New project | folder browser in the middle: `Enter` starts the selected folder (like `hm`), `→` / `←` in and out, type to filter, `Ctrl+N` new folder |
+| menu → New project | folder browser in the middle: `Enter` / `→` into the folder, `←` out, `Tab` starts the folder you are in (like `hm`), type to filter, `Ctrl+N` new folder |
 | menu → Sidebar width | Narrow 24 / Medium 32 / Wide 44 or a width of your own, applied once on Enter |
 | menu → Settings | language (한국어 / English), theme (Graphite: grey tiles; Prism: each project in its own colour), animation, notifications, sidebar width, width drag (live, or on release), editor for Open path, this computer's name (shown in the bee office and on remote screens); applied at once and saved |
 | drag a Claude / project header | reorder tasks / projects |

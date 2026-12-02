@@ -47,7 +47,7 @@ usage() {
 hivemux $VERSION — see every Claude Code session in one tmux sidebar
 
 Usage:
-  hivemux setup [--yes] [--no-keys] [--no-ghostty] [--no-remote] [--lang=en|ko]
+  hivemux setup [--yes] [--no-keys] [--no-ghostty] [--remote|--no-remote] [--lang=en|ko]
                        install plugins and add hivemux to tmux, Ghostty and Claude Code
   hivemux terminal <ghostty|iterm|wezterm|kitty|alacritty|terminal> [--off]
                        make that terminal open every window in hivemux (--off: stop)
@@ -125,6 +125,20 @@ put_block() { # put_block file "content"
 }
 
 need() { command -v "$1" >/dev/null 2>&1; }
+
+# Claude Code logged in: an account in ~/.claude.json, its credentials (the Keychain on a Mac, a file on Linux), or an
+# API key in the environment / Claude Code 로그인: ~/.claude.json 의 계정, 자격 증명 (Mac 은 키체인, Linux 는 파일), 또는
+# 환경의 API 키
+claude_logged_in() {
+  local dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+  [ -n "${ANTHROPIC_API_KEY:-}" ] || [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && return 0
+  [ -s "$dir/.credentials.json" ] && return 0
+  [ "$(uname)" = Darwin ] && security find-generic-password -s "Claude Code-credentials" >/dev/null 2>&1 && return 0
+  local f; for f in "$HOME/.claude.json" "$dir/.claude.json"; do
+    jq -e '.oauthAccount // empty' "$f" >/dev/null 2>&1 && return 0
+  done
+  return 1
+}
 
 # Another hivemux ahead of this one in PATH (a copy kept from before, an old git install): `hivemux` then
 # runs that one, and so does a terminal set up from it. A MacBook ran 0.1.19 this way with 0.1.49 installed,
@@ -336,7 +350,7 @@ setup() {
     # an update (bin/hivemux-update): the answers given last time, read back from what setup wrote, and no questions
     # 업데이트 (bin/hivemux-update): 지난번 답을 setup 이 써 둔 데서 읽어 그대로, 묻지 않는다
     --again) YES=1; AGAIN=1; again ;;
-    --yes|-y) YES=1 ;; --lang=*) HLANG="${a#--lang=}" ;; --no-keys) KEYS=no ;; --no-ghostty) GHOSTTY=no ;; --no-remote) REMOTE=no ;;
+    --yes|-y) YES=1 ;; --lang=*) HLANG="${a#--lang=}" ;; --no-keys) KEYS=no ;; --no-ghostty) GHOSTTY=no ;; --no-remote) REMOTE=no ;; --remote) REMOTE=yes ;;
     *) echo "unknown option: $a" >&2; exit 2 ;; esac; done
   mkdir -p "$DATA"
   link_current || { bad "could not make $CUR"; exit 1; }
@@ -361,6 +375,9 @@ setup() {
     [ "$OS" = linux ] && echo "  (Ubuntu 22.04 has 3.2: Ubuntu 24.04, Debian 12, Fedora and Arch have a newer one)"
     exit 1; }
   need claude && ok "claude $(claude --version 2>/dev/null | head -1)" || warn "claude not found (install Claude Code first)"
+  # logged in? Without it the first window shows Claude's login screen while the sidebar says "no Claude"
+  # 로그인했나? 안 했으면 첫 창에 Claude 로그인 화면이 뜨고 사이드바는 "no Claude" 라고 한다
+  need claude && ! claude_logged_in && warn "Claude Code is not logged in yet: run ${B}claude${X} once and log in (then /exit)"
 
   step "2/5 tmux plugins (resurrect + continuum)"
   "$HM_BIN/hivemux-plugins" install || { bad "could not download plugins"; exit 1; }
@@ -379,7 +396,11 @@ source-file -q \"$CUR_SH/share/keys.tmux\""
   mkdir -p "$(dirname "$CLAUDE_SETTINGS")"; [ -f "$CLAUDE_SETTINGS" ] || echo '{}' > "$CLAUDE_SETTINGS"
   backup "$CLAUDE_SETTINGS"
   local remote=false
-  if [ "$REMOTE" = ask ] && ask "Enable Remote Control for every session? (continue from the Claude phone app)" y; then remote=true; fi
+  # it is Claude Code's own setting, for every session on this computer (not only in hivemux): asked plainly, no by
+  # default, so pressing Enter changes nothing outside hivemux
+  # Claude Code 자체 설정이라 이 컴퓨터의 모든 세션 (hivemux 밖도) 에 든다: 그대로 묻고 기본은 아니오. Enter 만 눌러서는
+  # hivemux 밖이 바뀌지 않게
+  if [ "$REMOTE" = yes ] || { [ "$REMOTE" = ask ] && ask "Turn on Remote Control for all Claude Code sessions on this computer, also outside hivemux? (continue them from the Claude phone app; later: hivemux setup --remote)" n; }; then remote=true; fi
   local tmp; tmp="$(mktemp)"
   # hivemux's mod (share/claude-mod): Claude Code loads it from the folders this names, from 2.1.287 on
   # hivemux mod (share/claude-mod): Claude Code 2.1.287 부터 여기 적힌 폴더에서 불러온다
@@ -449,7 +470,25 @@ source-file -q \"$CUR_SH/share/keys.tmux\""
       case "$rc" in .zshrc) [ "$OS" = mac ] || [ -e "$HOME/.zshrc" ] || [ "${SHELL##*/}" = zsh ] || continue ;;
                     .bashrc) [ -e "$HOME/.bashrc" ] || [ "${SHELL##*/}" = bash ] || continue ;; esac
       put_block "$HOME/$rc" "export PATH=\"$CUR_SH/bin:\$PATH\"" && ok "added $HM_BIN to PATH in ~/$rc (as $CUR_SH/bin)"
-    done ;; esac
+    done
+    # that PATH is for new shells only: the terminal that ran the installer still could not find hivemux or hm.
+    # ~/.local/bin is often in PATH already (Claude Code's own installer puts claude there): links there work at once
+    # 그 PATH 는 새 셸부터다: 설치한 터미널에서는 hivemux 도 hm 도 찾지 못했다. ~/.local/bin 은 흔히 이미 PATH 에
+    # 있다 (Claude Code 설치기가 claude 를 거기 둔다): 거기 두는 링크는 바로 된다
+    local lb="$HOME/.local/bin" c
+    case ":$PATH:" in *":$lb:"*)
+      if [ -d "$lb" ] && [ -w "$lb" ]; then
+        for c in hivemux hm; do
+          [ -e "$lb/$c" ] && [ "$(readlink "$lb/$c")" != "$CUR/bin/$c" ] && continue   # not ours / 우리 것이 아니다
+          ln -sfn "$CUR/bin/$c" "$lb/$c"
+        done
+      fi ;;
+    esac ;; esac
+  hash -r 2>/dev/null
+  # found as they are, in the terminal that ran setup / setup 을 돌린 터미널에서 그대로 찾아지는지
+  local now=no
+  [ "$(realpath "$(type -P hm 2>/dev/null)" 2>/dev/null)" = "$(realpath "$HM_BIN/hm")" ] &&
+    [ "$(realpath "$(type -P hivemux 2>/dev/null)" 2>/dev/null)" = "$(realpath "$HM_BIN/hivemux")" ] && now=yes
 
   local o; if o="$(other_first)"; then
     warn "another hivemux comes first in PATH: $o ($("$o" version 2>/dev/null)); typing hivemux runs that one. Remove it from PATH:"
@@ -490,6 +529,8 @@ source-file -q \"$CUR_SH/share/keys.tmux\""
   else
     echo "${B}Done.${X} Run ${B}tmux${X}, then ${B}hm ~/your/project${X}."
   fi
+  [ "$now" = yes ] ||
+    echo "  ${B}In this terminal${X}, hivemux and hm are found after ${B}exec \$SHELL -l${X} (or in a new tab or window)."
   echo "${D}Phone push for approvals: in Claude Code run /config → Push when actions required.${X}"
 }
 
@@ -500,6 +541,9 @@ uninstall() {
   local tm; for tm in kitty alacritty wezterm iterm terminal; do term_off "$tm" >/dev/null 2>&1; done
   ok "other terminals' settings removed"
   remove_block "$HOME/.zshrc" && remove_block "$HOME/.bashrc" && ok "PATH block removed"
+  local c; for c in hivemux hm; do
+    [ "$(readlink "$HOME/.local/bin/$c" 2>/dev/null)" = "$CUR/bin/$c" ] && rm -f "$HOME/.local/bin/$c" && ok "~/.local/bin/$c removed"
+  done
   [ -L "$CUR" ] && rm -f "$CUR" && ok "$CUR removed"
   if [ -f "$CLAUDE_SETTINGS" ]; then
     backup "$CLAUDE_SETTINGS"; local tmp; tmp="$(mktemp)"
