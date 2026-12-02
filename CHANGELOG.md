@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.102 — 2026-12-02
 
 - New project: `Enter` goes into the selected folder, as it is pressed by habit, and `Tab` starts the folder you are
   in (as does `Enter` on **▶ Start here** at the top). Going into a folder selects its first folder; a new folder
