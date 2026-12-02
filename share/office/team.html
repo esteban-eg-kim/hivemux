@@ -86,7 +86,14 @@ select.project:hover { border-color: var(--muted); }
 .btn.sq { width: 40px; padding: 0; }
 .btn[disabled] { opacity: .5; cursor: default; }
 
-.titlerow { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 24px; padding: 20px 28px 0; border-bottom: 1px solid var(--line); max-width: 1440px; margin: 0 auto; }
+.titlerow { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 24px; padding: 20px 28px 0; border-bottom: 1px solid var(--line); max-width: 1440px; margin: 0 auto;
+  /* stays under the bar while the page scrolls, its paper reaching both sides; once scrolled the line under the
+     title goes, so it takes less / 스크롤해도 막대 아래에 남고 바탕은 양옆까지. 스크롤하면 제목 아래 줄이 빠져 덜 차지한다 */
+  position: sticky; top: var(--toph, 61px); z-index: 19; background: var(--bg); box-shadow: 0 0 0 100vmax var(--bg); clip-path: inset(0 -100vmax); }
+.scrolled .titlerow { padding-top: 8px; }
+.scrolled .ttl { padding-bottom: 8px; }
+.scrolled .ttl p { display: none; }
+.scrolled .ttl h1, .scrolled input.teamname { font-size: 20px; }
 .ttl { flex: 1 1 420px; min-width: 0; padding-bottom: 12px; }
 .ttl h1 { margin: 0; font-size: 26px; font-weight: 800; letter-spacing: -.01em; line-height: 1.25; }
 .ttl p { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
@@ -111,9 +118,9 @@ main { max-width: 1440px; margin: 0 auto; padding: 22px 28px 40px; }
 .stack { display: flex; flex-direction: column; gap: 10px; }
 .prog { grid-template-columns: minmax(240px, 300px) minmax(0, 1fr) minmax(260px, 330px); grid-template-areas: "roles main inbox"; }
 .a-roles { grid-area: roles; } .a-main { grid-area: main; } .a-inbox { grid-area: inbox; }
-.setup, .start { grid-template-columns: minmax(0, 1fr) minmax(320px, 400px); }
+.start { grid-template-columns: minmax(0, 1fr) minmax(320px, 400px); }
 @media (max-width: 1180px) { .prog { grid-template-columns: minmax(220px, 280px) minmax(0, 1fr); grid-template-areas: "roles main" "roles inbox"; } }
-@media (max-width: 960px) { .setup, .start { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 960px) { .start { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 760px) { .prog { grid-template-columns: minmax(0, 1fr); grid-template-areas: "main" "inbox" "roles"; } }
 /* a phone: the 16px gutter, nothing wider than the screen / 휴대폰: 16px 여백, 화면보다 넓은 것 없음 */
 @media (max-width: 640px) {
@@ -183,6 +190,34 @@ details.more > summary { cursor: pointer; font-size: 13px; font-weight: 700; col
 .item.quiet p { color: var(--muted); font-size: 13px; }
 
 /* ── setup: the org chart / 구성: 조직도 ── */
+/* setup: the team's ways in one strip, the roles in a row, the chosen one's sheet across the page in three columns,
+   so nothing folds and nothing scrolls inside / 구성: 팀 설정은 한 줄, 역할은 한 줄로, 고른 역할의 설정은 페이지
+   너비로 세 칸. 접는 것도 안에서 스크롤하는 것도 없다 */
+.setup { display: flex; flex-direction: column; gap: 16px; }
+.setup > section:not(.teambar) { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.sheet3 .rows .row { min-height: 44px; padding: 6px 0; }
+.teambar { padding: 14px 20px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 28px; }
+.teambar .moderow .seg { width: auto; }
+.teambar .moderow .seg > * { padding: 0 12px; }
+.teambar .moderow span { font-size: 12px; }
+.strip { display: flex; flex-wrap: wrap; align-items: stretch; gap: 10px; }
+.strip .node { width: 200px; flex: 0 1 200px; }
+.strip .node.lead { width: 220px; flex-basis: 220px; }
+.strip .sep { width: 1px; background: var(--line); margin: 6px 2px; flex: none; }
+.strip .node.add { border-style: dashed; background: transparent; color: var(--muted); align-items: center; justify-content: center; font-weight: 700; width: 140px; flex-basis: 140px; }
+.setup .addform { padding-top: 0; border-top: 0; }
+.setfoot { display: flex; flex-direction: column; gap: 10px; }
+.setfoot .acts { padding-top: 0; border-top: 0; }
+.sheet3 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.1fr); }
+.sheet3 > div { padding: 18px 22px 20px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.sheet3 > div + div { border-left: 1px solid var(--line); }
+.sheet3 h3 { margin: 0; font-size: 13px; display: flex; align-items: center; gap: 8px; }
+.sheet3 .shh .btn { flex: none; }
+.sheet3 .prompt { flex: 1; min-height: 360px; }
+.sheet3 pre.prompt { max-height: 640px; }
+.sheet3 .grow { flex: 1; }
+@media (max-width: 1180px) { .sheet3 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .sheet3 > div:last-child { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--line); } }
+@media (max-width: 760px) { .sheet3 { grid-template-columns: minmax(0, 1fr); } .sheet3 > div + div { border-left: 0; border-top: 1px solid var(--line); } .strip .node, .strip .node.lead { flex: 1 1 140px; width: auto; } }
 .orgcard { padding: 18px 20px 20px; display: flex; flex-direction: column; gap: 18px; }
 .moderow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .moderow > b { font-size: 14px; }
@@ -402,6 +437,8 @@ td { padding: 8px 12px; border-bottom: 1px solid var(--line2); }
 .aiplan { align-self: stretch; border: 1px solid var(--honey-line, var(--line)); background: var(--honey-bg); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
 .aiplan .ch { display: flex; gap: 8px; align-items: baseline; }
 .aiplan .ch i { font-style: normal; font-weight: 700; font-size: 11px; padding: 1px 6px; border-radius: 6px; flex-shrink: 0; }
+.aiprompt summary { cursor: pointer; font-weight: 600; min-height: 32px; display: flex; align-items: center; }
+.aiprompt pre { margin: 6px 0 0; max-height: 280px; overflow: auto; white-space: pre-wrap; font: 12px/1.6 var(--f-mono); background: var(--panel); border: 1px solid var(--line2); border-radius: 8px; padding: 10px; }
 .aiplan .add i { background: var(--done-bg); color: var(--done-fg); } .aiplan .del i { background: var(--wait-bg); color: var(--alert); } .aiplan .mod i { background: var(--run-bg); color: var(--run-fg); }
 .aichips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 16px 10px; }
 .aichips button { border: 1px solid var(--line); background: var(--soft); border-radius: 999px; padding: 0 12px; min-height: 40px; font-size: 12.5px; text-align: left; }
@@ -684,6 +721,10 @@ document.querySelectorAll('.tab').forEach(b => {
   };
 });
 window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (TABS.includes(h)) setTab(h); });
+// the title row sticks under the bar (as tall as it is now) and goes thinner once the page has scrolled
+// 제목 줄은 막대 (지금 높이) 아래에 붙고, 페이지가 스크롤되면 얇아진다
+new ResizeObserver(() => document.documentElement.style.setProperty('--toph', $('.top').offsetHeight + 'px')).observe($('.top'));
+addEventListener('scroll', () => document.body.classList.toggle('scrolled', scrollY > 24), { passive: true });
 // the parts that change while the team works: patched in place every poll / 팀이 일하는 동안 바뀌는 부분: 읽을 때마다 그 자리만 고친다
 function live() {
   const t = team(); if (!t) return;
@@ -697,7 +738,9 @@ function live() {
 
 // ── the team assistant: questions about the team, answered from the project, with changes to apply ─────────
 // ── 팀 도우미: 프로젝트를 근거로 팀에 관한 질문에 답하고, 적용할 수 있는 변경을 낸다 ─────────────────────────────
-const AI = { open: false, msgs: [], busy: false, project: '' };
+// mode 'team': the whole team; 'role': one role to add, with its own prompt (from the add form)
+// mode 'team': 팀 전체, 'role': 추가할 역할 하나와 그 지시문 (역할 추가 칸에서)
+const AI = { open: false, msgs: [], busy: false, project: '', mode: 'team' };
 function aiText(t) {   // a little Markdown: bold, code, bullets, paragraphs / 간단한 Markdown: 굵게, 코드, 목록, 문단
   const inline = x => esc(x).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>');
   const out = []; let list = [];
@@ -722,34 +765,52 @@ function aiDiff(plan) {   // what the proposed team changes / 제안된 팀이 �
   if (!team()) rows.unshift(['add', tr('템플릿', 'Template'), esc(plan.template === 'empty' ? tr('빈 팀', 'Empty team') : ((D.templates || []).find(t => t.id === plan.template) || { name: plan.template }).name)]);
   return rows;
 }
+function aiRole(m, i) {   // a proposed role, to add as it is / 제안된 역할. 그대로 추가한다
+  const r = m.newrole, how = r.level ? `${word(LEVELS, r.level)}${r.kind ? ' · ' + word(KINDS, r.kind) : ''}` : spell(r);
+  return `<div class="aiplan"><b>${tr('제안된 역할', 'Proposed role')}</b>
+    <div class="ch add"><i>${tr('추가', 'Add')}</i><span><b>${esc(r.name)}</b> · <code>${esc(S.project)}-${esc(r.id)}</code></span></div>
+    <div class="ch"><span>${esc(how)}${r.readonly ? ' · ' + tr('읽기 전용', 'read-only') : ''}${r.worktree ? ' · ' + tr('워크트리', 'worktree') : ''}</span></div>
+    ${r.owns ? `<div class="ch"><span>${tr('맡는 영역', 'Owns')}: ${esc(r.owns)}</span></div>` : ''}
+    ${r.why ? `<div class="ch"><span class="muted">${esc(r.why)}</span></div>` : ''}
+    <details class="aiprompt"><summary>${tr('지시문 보기', 'Show the prompt')}</summary><pre>${esc(r.prompt)}</pre></details>
+    <button class="btn primary small" type="button" data-airole="${i}" ${m.added ? 'disabled' : ''}>${m.added ? tr('추가했습니다', 'Added') : tr('이 역할 추가', 'Add this role')}</button></div>`;
+}
 function aiDraw() {
-  $('#aititle').textContent = tr('팀 구성 도우미', 'Team assistant');
+  const one = AI.mode === 'role';
+  $('#aititle').textContent = one ? tr('역할 추가 도우미', 'Role assistant') : tr('팀 구성 도우미', 'Team assistant');
   $('#aiclose').textContent = tr('닫기', 'Close');
   $('#aisend').textContent = tr('보내기', 'Send');
-  $('#aiinput').placeholder = tr('예: 이 프로젝트에 개발은 몇 명이 필요합니까?', 'e.g. How many developers does this project need?');
+  $('#aiinput').placeholder = one ? tr('예: 프론트엔드 성능만 맡아 측정하고 고칠 역할이 필요합니다', 'e.g. A role that only measures and fixes front-end performance')
+    : tr('예: 이 프로젝트에 개발은 몇 명이 필요합니까?', 'e.g. How many developers does this project need?');
   $('#aiinput').setAttribute('aria-label', tr('도우미에게 질문', 'Ask the assistant'));
   $('#aipanel').hidden = !AI.open;
-  const intro = `<div class="aimsg bot">${tr('프로젝트의 README 와 파일 구성, 현재 팀을 바탕으로 팀 구성에 관한 질문에 답합니다. 구성 변경을 제안하면 바뀌는 내용을 확인한 뒤 바로 적용할 수 있습니다.', "Questions about the team are answered from the project's README and files and the team as it stands. A proposed change can be reviewed and applied right away.")}</div>`;
+  const intro = one ? `<div class="aimsg bot">${tr('새 역할에 맡길 일을 말씀해 주십시오. 지금 팀과 프로젝트를 보고 역할의 설정과 지시문을 함께 정합니다. 정해진 역할은 확인한 뒤 바로 추가할 수 있습니다.', 'Tell me what work the new role should take. Its settings and prompt are settled from the team as it stands and the project, and the role can be reviewed and added right away.')}</div>`
+    : `<div class="aimsg bot">${tr('프로젝트의 README 와 파일 구성, 현재 팀을 바탕으로 팀 구성에 관한 질문에 답합니다. 구성 변경을 제안하면 바뀌는 내용을 확인한 뒤 바로 적용할 수 있습니다.', "Questions about the team are answered from the project's README and files and the team as it stands. A proposed change can be reviewed and applied right away.")}</div>`;
   $('#ailog').innerHTML = intro + AI.msgs.map((m, i) => m.role === 'user' ? `<div class="aimsg user">${esc(m.text)}</div>`
-    : `<div class="aimsg bot">${aiText(m.text)}</div>${m.plan ? `<div class="aiplan"><b>${tr('제안된 구성', 'Proposed team')}</b>
+    : `<div class="aimsg bot">${aiText(m.text)}</div>${m.newrole ? aiRole(m, i) : ''}${m.plan ? `<div class="aiplan"><b>${tr('제안된 구성', 'Proposed team')}</b>
       ${aiDiff(m.plan).map(([k, l, t]) => `<div class="ch ${k}"><i>${l}</i><span>${t}</span></div>`).join('') || `<span class="muted">${tr('현재 구성과 같습니다', 'Same as the current team')}</span>`}
       <button class="btn primary small" type="button" data-aiapply="${i}" ${m.applied ? 'disabled' : ''}>${m.applied ? tr('적용했습니다', 'Applied') : tr('이 구성 적용', 'Apply this team')}</button></div>` : ''}`).join('')
     + (AI.busy ? `<div class="aimsg bot"><span class="aidots"><i></i><i></i><i></i></span> <span class="muted">${tr('검토 중입니다 (15~40초)', 'Reviewing (15 to 40 seconds)')}</span></div>` : '');
-  const chips = team() ? [tr('현재 구성에서 개선할 점이 있습니까?', 'Is there anything to improve in this team?'), tr('개발은 몇 명이 필요합니까?', 'How many developers are needed?'), tr('역할별로 어떤 모델이 좋고, 이유는 무엇입니까?', 'Which model suits each role, and why?'), tr('사용량을 줄이는 구성은 무엇입니까?', 'How can the team use less?')]
+  const chips = one ? [tr('지금 팀에 빠진 역할이 있습니까?', 'Is a role missing from this team?'), tr('코드 리뷰를 맡을 역할을 만들어 주십시오', 'Please make a role for code review'), tr('문서와 안내를 맡을 역할을 만들어 주십시오', 'Please make a role for docs and guides')]
+    : team() ? [tr('현재 구성에서 개선할 점이 있습니까?', 'Is there anything to improve in this team?'), tr('개발은 몇 명이 필요합니까?', 'How many developers are needed?'), tr('역할별로 어떤 모델이 좋고, 이유는 무엇입니까?', 'Which model suits each role, and why?'), tr('사용량을 줄이는 구성은 무엇입니까?', 'How can the team use less?')]
     : [tr('이 프로젝트에 맞는 팀을 제안해 주십시오', 'Please propose a team for this project'), tr('개발은 몇 명이 필요합니까?', 'How many developers are needed?'), tr('사용량을 아끼는 구성은 무엇입니까?', 'What team keeps usage low?')];
   $('#aichips').innerHTML = AI.msgs.length > 1 ? '' : chips.map(c => `<button type="button">${esc(c)}</button>`).join('');
   $('#aichips').querySelectorAll('button').forEach(b => { b.onclick = () => aiAsk(b.textContent); });
   $('#ailog').querySelectorAll('[data-aiapply]').forEach(b => { b.onclick = () => aiApply(+b.dataset.aiapply); });
+  $('#ailog').querySelectorAll('[data-airole]').forEach(b => { b.onclick = () => aiAddRole(+b.dataset.airole); });
   $('#aisend').disabled = AI.busy;
   const log = $('#ailog'); log.scrollTop = log.scrollHeight;
 }
 async function aiAsk(text) {
   text = String(text || '').trim(); if (!text || AI.busy) return;
   if (AI.project !== KEY()) { AI.project = KEY(); AI.msgs = []; }
+  const mode = AI.mode;
   AI.msgs.push({ role: 'user', text }); AI.busy = true; $('#aiinput').value = ''; aiDraw();
-  const r = await post('/team/assist', { ...P(), messages: AI.msgs.map(m => ({ role: m.role, text: m.text })) });
+  const r = await post('/team/assist', { ...P(), mode, messages: AI.msgs.map(m => ({ role: m.role, text: m.text })) });
   AI.busy = false;
-  AI.msgs.push(r.ok ? { role: 'bot', text: r.text || '', plan: r.plan || null } : { role: 'bot', text: r.say || tr('도우미가 답하지 못했습니다', 'The assistant could not answer.') });
+  if (AI.mode !== mode) return;     // switched while it thought / 생각하는 동안 바꿨다
+  AI.msgs.push(r.ok ? { role: 'bot', text: r.text || '', plan: r.plan || null, newrole: r.role || null }
+    : { role: 'bot', text: r.say || tr('도우미가 답하지 못했습니다', 'The assistant could not answer.') });
   aiDraw();
 }
 async function aiApply(i) {
@@ -759,7 +820,22 @@ async function aiApply(i) {
   m.applied = true; toast(tr('구성을 적용했습니다. 실행 중인 역할은 다시 시작할 때 반영됩니다', 'Applied. Running roles pick it up when they restart.'));
   S.sig = ''; aiDraw(); load();
 }
-function aiOpen() { AI.open = true; if (AI.project !== KEY()) { AI.project = KEY(); AI.msgs = []; } aiDraw(); $('#aiinput').focus(); }
+async function aiAddRole(i) {
+  const m = AI.msgs[i]; if (!m || !m.newrole || m.added) return;
+  const r = await post('/team/assist/role', { ...P(), role: m.newrole });
+  if (!r.ok) return toast(r.say || tr('추가하지 못했습니다', 'Could not add it.'));
+  m.added = true; toast(tr(`${m.newrole.name} 역할을 추가했습니다`, `Added ${m.newrole.name}.`));
+  S.sel = r.id || m.newrole.id; S.adding = false; S.sig = ''; aiDraw(); load();
+}
+// the team's talk and a role's are kept apart: opening the other starts it again
+// 팀 대화와 역할 대화는 따로다: 다른 쪽을 열면 새로 시작한다
+function aiOpen(mode = 'team', seed = '') {
+  AI.open = true;
+  if (AI.project !== KEY() || AI.mode !== mode) { AI.project = KEY(); AI.mode = mode; AI.msgs = []; AI.busy = false; }
+  aiDraw();
+  if (seed && !AI.msgs.length) $('#aiinput').value = seed;
+  $('#aiinput').focus();
+}
 $('#aiclose').onclick = () => { AI.open = false; aiDraw(); };
 $('#aiform').onsubmit = e => { e.preventDefault(); aiAsk($('#aiinput').value); };
 $('#aiinput').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); aiAsk($('#aiinput').value); } };
@@ -884,7 +960,7 @@ function renderProgress(m) {
   const t = team(), lead = leadOf(t);
   m.className = 'cols prog';
   m.innerHTML = `
-    <section class="col a-roles" aria-labelledby="h-roles"><h2 class="sec" id="h-roles">${tr('역할', 'Roles')}<em>${tr('흐름 순서', 'In flow order')}</em></h2><div class="stack" id="p-roles"></div></section>
+    <section class="col a-roles" aria-labelledby="h-roles"><h2 class="sec" id="h-roles">${tr('역할', 'Roles')}<em>${tr('순서대로', 'In order')}</em></h2><div class="stack" id="p-roles"></div></section>
     <section class="col a-main" aria-labelledby="h-goal"><h2 class="sec" id="h-goal">${lead ? tr(`리드(${esc(lead.name)})에게 목표`, `A goal for the lead (${esc(lead.name)})`) : tr('목표', 'Goal')}<em>${tr('리드가 계획해 역할에게 나눕니다', 'The lead plans it and assigns the work')}</em></h2>
       ${goalCard(t)}<div class="card flowcard" id="p-flow" aria-live="off"></div></section>
     <aside class="col a-inbox" aria-labelledby="h-inbox"><h2 class="sec" id="h-inbox">${tr('나에게 온 것', 'For me')}<em id="p-n"></em></h2><div class="stack" id="p-inbox"></div></aside>`;
@@ -994,58 +1070,58 @@ function inbox(t, items) {
 function renderSetup(m) {
   const t = team();
   if (!t.roles.some(r => r.id === S.sel)) S.sel = ((t.roles.find(r => r.lead) || t.roles[0]) || {}).id || '';
-  const running = t.roles.filter(r => r.running).length, off = t.roles.length - running, r = role(S.sel);
-  m.className = 'cols setup';
+  const running = t.roles.filter(r => r.running).length, off = t.roles.length - running;
+  m.className = 'setup';
   m.innerHTML = `
-    <section class="col" aria-labelledby="h-org"><h2 class="sec" id="h-org">${tr('조직도', 'Org chart')}<em>${tr('끌어서 흐름 순서 바꾸기', 'Drag to change the flow order')}</em></h2>
-      <div class="card orgcard">
+    <section class="card teambar" aria-label="${tr('팀 설정', 'Team settings')}">
         ${MODES() ? `<div class="moderow"><b>${tr('팀 운영 방식', 'Team mode')}</b>
           <div class="seg" role="group" aria-label="${tr('팀 운영 방식', 'Team mode')}">${MODE_NAMES.map(([k, ko, en]) => `<button type="button" data-act="mode" data-mode="${k}" aria-pressed="${t.mode === k}">${tr(ko, en)}</button>`).join('')}<button type="button" class="custom" aria-pressed="${!t.mode}" ${t.mode ? 'disabled' : ''} title="${tr('역할마다 수준을 직접 정한 상태입니다. 위의 방식을 고르면 모든 역할이 그 방식을 따릅니다', 'Levels set role by role; picking a mode puts every role on it')}">${tr('직접 설정', 'Custom')}</button></div>
           <span>${tr(`사용량 균형의 ${(teamW(t.roles) / Math.max(1, baseW(t.roles))).toFixed(1)}배`, `Usage ${(teamW(t.roles) / Math.max(1, baseW(t.roles))).toFixed(1)}× balanced`)}</span></div>` : ''}
         <div class="moderow"><b>${tr('완료 알림', 'Done notifications')}</b>
-          <div class="seg" role="group" aria-label="${tr('완료 알림', 'Done notifications')}">${[['lead', '리드만', 'Lead only'], ['all', '모든 역할', 'Every role']].map(([k, ko, en]) => `<button type="button" data-act="notify" data-v="${k}" aria-pressed="${(t.notify || 'lead') === k}">${tr(ko, en)}</button>`).join('')}</div>
-          <span>${tr('입력이 필요할 때는 모든 역할이 알립니다', 'Every role still tells you when it needs input')}</span></div>
+          <div class="seg" role="group" aria-label="${tr('완료 알림', 'Done notifications')}">${[['lead', '리드만', 'Lead only'], ['all', '모든 역할', 'Every role']].map(([k, ko, en]) => `<button type="button" data-act="notify" data-v="${k}" aria-pressed="${(t.notify || 'lead') === k}" title="${tr('입력이 필요할 때는 모든 역할이 알립니다', 'Every role still tells you when it needs input')}">${tr(ko, en)}</button>`).join('')}</div></div>
         ${t.pages ? `<div class="moderow"><b>${tr('보여 줄 페이지', 'Pages to show')}</b>
-          <div class="seg" role="group" aria-label="${tr('보여 줄 페이지', 'Pages to show')}">${[['local', 'HTML 파일', 'HTML files'], ['artifact', 'claude.ai', 'claude.ai']].map(([k, ko, en]) => `<button type="button" data-act="pages" data-v="${k}" aria-pressed="${t.pages === k}">${tr(ko, en)}</button>`).join('')}</div>
-          <span>${t.pages === 'local' ? tr('공유하자고 할 때만 claude.ai 에 올립니다', 'Published on claude.ai only when you want it shared') : tr('아티팩트로 올립니다', 'Published as artifacts')}</span></div>` : ''}
-        <div class="org" id="s-chart"></div>
-        ${S.adding ? `<form class="addform" id="addform">
+          <div class="seg" role="group" aria-label="${tr('보여 줄 페이지', 'Pages to show')}">${[['local', 'HTML 파일', 'HTML files'], ['artifact', 'claude.ai', 'claude.ai']].map(([k, ko, en]) => `<button type="button" data-act="pages" data-v="${k}" aria-pressed="${t.pages === k}" title="${k === 'local' ? tr('공유하자고 할 때만 claude.ai 에 올립니다', 'Published on claude.ai only when you want it shared') : tr('아티팩트로 올립니다', 'Published as artifacts')}">${tr(ko, en)}</button>`).join('')}</div></div>` : ''}
+    </section>
+    <section aria-labelledby="h-org"><h2 class="sec" id="h-org">${tr('역할', 'Roles')}<em>${tr('끌어서 순서 바꾸기 · 사이드바와 리포트에 이 순서로 보입니다', 'Drag to reorder · the sidebar and the report list them so')}</em></h2>
+      <div class="strip" id="s-chart">${orgChart(t)}</div>
+      ${S.adding ? `<form class="card addform" id="addform" style="padding:14px 16px">
           <div><input class="text name" id="addname" style="min-height:44px;border:1px solid var(--edge);border-radius:10px;padding:0 12px;background:var(--panel);min-width:0" placeholder="${tr('새 역할 이름', 'New role name')}" aria-label="${tr('새 역할 이름', 'New role name')}">
             <label class="addsess" title="${tr('다른 역할이 이 이름으로 메시지를 보냅니다', 'Other roles send messages to this name')}"><span class="pre">${esc(S.project)}-</span><input id="addid" placeholder="${nextId(t)}" autocomplete="off" spellcheck="false" aria-label="${tr('세션 이름', 'Session name')}"></label></div>
-          <div><span class="hint" id="addhint">${tr('세션 이름: 다른 역할이 이 이름으로 메시지를 보냅니다', 'Session name: other roles message it by this name')}</span><button class="btn" type="button" data-act="addcancel">${tr('취소', 'Cancel')}</button><button class="btn primary">${tr('추가', 'Add')}</button></div>
-        </form>` : `<div class="acts">
-          <button class="btn" type="button" data-act="addopen">＋ ${tr('역할 추가', 'Add a role')}</button>
+          <div><span class="hint" id="addhint">${tr('세션 이름: 다른 역할이 이 이름으로 메시지를 보냅니다', 'Session name: other roles message it by this name')}</span><button class="btn" type="button" data-act="airole" title="${tr('맡길 일을 말하면 설정과 지시문을 함께 정합니다', 'Say what it should do; its settings and prompt are settled with you')}">${tr('AI 와 함께 만들기', 'Make it with AI')}</button><button class="btn" type="button" data-act="addcancel">${tr('취소', 'Cancel')}</button><button class="btn primary">${tr('추가', 'Add')}</button></div>
+        </form>` : ''}
+      <section class="card sheet3" id="detail" aria-labelledby="h-org"></section>
+    </section>
+    <div class="setfoot">
+      <div class="acts">
           <button class="btn" type="button" data-act="ai">${tr('AI 와 팀 구성', 'Build the team with AI')}</button>
           <button class="btn" type="button" data-act="tsave" title="${tr('다른 프로젝트에서도 이 팀을 고를 수 있게 합니다', 'Lets other projects pick this team')}">${tr('템플릿으로 저장', 'Save as template')}</button>
           ${running && off ? `<button class="btn primary" type="button" data-act="tup">▶ ${tr(`나머지 역할 시작 · ${off}`, `Start the other roles · ${off}`)}</button>` : ''}
-          <button class="btn danger" type="button" data-act="disband">${tr('팀 해체…', 'Disband team…')}</button></div>`}
-        <div class="tips" id="tips"></div>
-        <p class="foot"><code>${esc(D.project.folder)}/.hivemux/team.toml</code> · ${tr('변경 사항은 자동으로 저장됩니다', 'Changes are saved automatically.')}</p>
-      </div></section>
-    <aside class="col" aria-labelledby="h-role"><h2 class="sec" id="h-role">${tr('선택한 역할', 'Selected role')}<em>${r ? esc(r.name) : ''}</em></h2>
-      <section class="card sheet" id="detail" aria-labelledby="h-role"></section></aside>`;
+          <span class="grow" style="flex:1"></span>
+          <button class="btn danger" type="button" data-act="disband">${tr('팀 해체…', 'Disband team…')}</button></div>
+      <div class="tips" id="tips"></div>
+      <p class="foot"><code>${esc(D.project.folder)}/.hivemux/team.toml</code> · ${tr('변경 사항은 자동으로 저장됩니다', 'Changes are saved automatically.')}</p>
+    </div>`;
   bindAdd(t); bindDrag(t);
   drawDetail(); drawTips();
 }
-// the org chart: the lead on top, the others below in flow order, numbered / 조직도: 리드가 위, 나머지는 아래에 흐름 순서로 번호
+// the roles in a row: the lead first, a line, the others in their order, then Add a role. No arrows: the order is
+// only where a role is listed (the sidebar, the report), not who hands work to whom; each role's prompt says that
+// 역할 한 줄: 리드 먼저, 선, 나머지는 순서대로, 끝에 역할 추가. 화살표는 없다: 순서는 보이는 자리 (사이드바, 리포트)
+// 일 뿐 누가 누구에게 일을 넘기는지가 아니다. 그건 역할마다 지시문이 정한다
 function orgChart(t) {
-  if (!t.roles.length) return `<p class="muted" style="margin:0">${tr('역할이 없습니다. 아래 역할 추가를 누르십시오.', 'No roles yet. Press Add a role below.')}</p>`;
   const flow = flowOf(t), lead = t.roles.find(r => r.lead), kids = flow.filter(r => r !== lead);
-  const cols = kids.length ? Math.ceil(kids.length / Math.ceil(kids.length / 5)) : 1;
-  // the lead shows its state in words; the others by their dot (and to a screen reader) / 리드는 상태를 글로, 나머지는 점으로 (화면 낭독기에는 글로)
-  const node = (r, head) => { const k = kOf(r), lv = LVN[r.level], num = `<span class="num mono" title="${tr('흐름 순서', 'Flow order')}"><span class="sr">${tr('흐름 순서', 'Flow order')} </span>${flow.indexOf(r) + 1}</span>`;
+  const node = r => { const k = kOf(r), lv = LVN[r.level];
     const ml = [r.model, r.effort, advTag(r), r.worktree ? tr('워크트리', 'worktree') : '', r.readonly ? tr('읽기 전용', 'read-only') : ''].filter(Boolean).join(' · ');
-    return `<button type="button" class="node${head ? ' head' : ''}${r.lead ? ' lead' : ''} k-${k}" data-act="node" data-id="${r.id}" draggable="true" aria-pressed="${r.id === S.sel}">
-      <span class="nh"><span class="dot ${k}"></span><b>${esc(r.name)}</b>${r.lead ? `<span class="chip lead">${tr('리드', 'Lead')}</span>` : ''}${head ? stateTag(r) : `<span class="sr">${tr(...STATE[k])}</span>${num}`}</span>
+    return `<button type="button" class="node${r.lead ? ' lead' : ''} k-${k}" data-act="node" data-id="${r.id}" draggable="true" aria-pressed="${r.id === S.sel}">
+      <span class="nh"><span class="dot ${k}"></span><b>${esc(r.name)}</b>${r.lead ? `<span class="chip lead">${tr('리드', 'Lead')}</span>` : ''}<span class="sr">${tr(...STATE[k])}</span></span>
       <span class="mono ml" title="${esc(ml)}">${esc(ml)}</span>
-      <span class="lvrow"><span class="lv" role="img" aria-label="${tr('수준', 'Level')} ${r.level ? word(LEVELS, r.level) : tr('직접 설정', 'custom')}">${[1, 2, 3, 4].map(i => `<i class="${lv && i <= lv ? 'on' : ''}"></i>`).join('')}</span>${r.level ? '' : `<span class="lvw">${tr('직접 설정', 'Custom')}</span>`}${head ? num : ''}</span>
+      <span class="lvrow"><span class="lv" role="img" aria-label="${tr('수준', 'Level')} ${r.level ? word(LEVELS, r.level) : tr('직접 설정', 'custom')}">${[1, 2, 3, 4].map(i => `<i class="${lv && i <= lv ? 'on' : ''}"></i>`).join('')}</span>${r.level ? '' : `<span class="lvw">${tr('직접 설정', 'Custom')}</span>`}</span>
     </button>`; };
-  return `${lead ? `<div class="org-top">${node(lead, true)}</div>${kids.length ? '<div class="stem" aria-hidden="true"></div>' : ''}` : ''}
-    ${kids.length ? `${lead && cols > 1 ? `<div class="rail" style="width:${((cols - 1) / cols * 100).toFixed(2)}%" aria-hidden="true"></div>` : ''}
-    <div class="org-kids" style="--cols:${cols}">${kids.map((r, i) => `<div class="kid">${lead ? `<div class="stem${i < cols ? '' : ' none'}" aria-hidden="true"></div>` : ''}${node(r)}</div>`).join('')}</div>` : ''}`;
+  return `${lead ? node(lead) : ''}${lead && kids.length ? '<span class="sep" aria-hidden="true"></span>' : ''}${kids.map(node).join('')}
+    ${S.adding ? '' : `<button type="button" class="node add" data-act="addopen">＋ ${tr('역할 추가', 'Add a role')}</button>`}`;
 }
-// the flow order: drag a role onto another to put it there; the sheet has ← → for the keyboard (bin/hivemux-team set_order)
-// 흐름 순서: 역할을 다른 역할 위로 끌어 그 자리에 둔다. 키보드는 설정의 ← → (bin/hivemux-team set_order)
+// the order: drag a role onto another to put it there; the sheet has ← → for the keyboard (bin/hivemux-team set_order)
+// 순서: 역할을 다른 역할 위로 끌어 그 자리에 둔다. 키보드는 설정의 ← → (bin/hivemux-team set_order)
 async function setOrder(ids) {
   const r = await post('/team/order', { ...P(), ids });
   if (!r.ok) toast(r.say || tr('순서를 바꾸지 못했습니다', 'Could not change the order.'));
@@ -1053,12 +1129,12 @@ async function setOrder(ids) {
 }
 function bindDrag(t) {
   const box = $('#s-chart'); let from = '';
-  box.ondragstart = e => { const n = e.target.closest('.node'); if (!n) return; from = n.dataset.id; n.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', from); };
+  box.ondragstart = e => { const n = e.target.closest('.node[data-id]'); if (!n) return; from = n.dataset.id; n.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', from); };
   box.ondragend = () => { from = ''; box.querySelectorAll('.dragging, .drop').forEach(n => n.classList.remove('dragging', 'drop')); };
-  box.ondragover = e => { const n = e.target.closest('.node'); if (!from || !n || n.dataset.id === from) return; e.preventDefault();
+  box.ondragover = e => { const n = e.target.closest('.node[data-id]'); if (!from || !n || n.dataset.id === from) return; e.preventDefault();
     box.querySelectorAll('.drop').forEach(x => x !== n && x.classList.remove('drop')); n.classList.add('drop'); };
   box.ondrop = e => {
-    const n = e.target.closest('.node'); if (!from || !n || n.dataset.id === from) return;
+    const n = e.target.closest('.node[data-id]'); if (!from || !n || n.dataset.id === from) return;
     e.preventDefault();
     const ids = flowOf(team()).map(r => r.id).filter(id => id !== from);
     ids.splice(ids.indexOf(n.dataset.id) + (flowOf(team()).findIndex(r => r.id === from) < flowOf(team()).findIndex(r => r.id === n.dataset.id) ? 1 : 0), 0, from);
@@ -1085,34 +1161,25 @@ function bindAdd(t) {
 
 function drawDetail() {
   const r = role(S.sel), box = $('#detail');
-  if (!r) { box.innerHTML = `<b>${tr('역할을 추가하십시오', 'Please add a role.')}</b><p class="muted" style="margin:0">${tr('왼쪽 아래의 역할 추가를 누르십시오.', 'Press Add a role at the bottom left.')}</p>`; return; }
+  if (!r) { box.innerHTML = `<div><b>${tr('역할을 추가하십시오', 'Please add a role.')}</b><p class="muted" style="margin:0">${tr('위의 역할 추가를 누르십시오.', 'Press Add a role above.')}</p></div>`; return; }
   const pre = PRE() && PRE()[r.kind], t = team(), flow = flowOf(t), at = flow.indexOf(r);
   const prov = PROV(), unused = tr(`${prov.name} 에서는 쓰지 않습니다. 설정은 남아 있어 지원하는 서비스에서 다시 쓰입니다`, `Not used on ${prov.name}. The setting is kept for a service that supports it.`);
   if (!r.uses) r.uses = { advisor: r.advisor, subagents: r.subagents };
   const seg = (key, list, cur, label) => `<div class="seg wrap" role="group" aria-label="${esc(label)}">${list.map(([v, ko, en]) => `<button type="button" data-${key}="${v}" aria-pressed="${v === cur}">${en === undefined ? ko : tr(ko, en)}</button>`).join('')}</div>`;
   const k = kOf(r);
-  box.innerHTML = `
-    <div class="shh"><span class="dot ${k}" id="rdot"></span><input class="rname" id="fname" value="${esc(r.name)}" maxlength="40" aria-label="${tr('역할 이름', 'Role name')}"><span id="rstate">${stateTag(r)}</span></div>
+  // three columns: the role and how it works, its model, its prompt / 세 칸: 역할과 일하는 방식, 모델, 지시문
+  box.innerHTML = `<div>
+    <div class="shh"><span class="dot ${k}" id="rdot"></span><input class="rname" id="fname" value="${esc(r.name)}" maxlength="40" aria-label="${tr('역할 이름', 'Role name')}"><span id="rstate">${stateTag(r)}</span>
+      ${r.pane ? `<button class="btn small" type="button" id="rgo">${tr('창으로 이동', 'Go to window')}</button>` : ''}
+      ${r.running ? `<button class="btn small" type="button" id="rstop">${tr('끄기', 'Stop')}</button>` : `<button class="btn small primary" type="button" id="rstart">▶ ${tr('시작', 'Start')}</button>`}</div>
     <div class="subline"><span title="${tr('다른 역할이 이 이름으로 메시지를 보냅니다', 'Other roles send messages to this name')}">${tr('세션 이름', 'Session name')} <code>${esc(r.session)}</code></span><span class="grow"></span>
-      <span class="mv">${tr(`흐름 ${at + 1} / ${flow.length}`, `Flow ${at + 1} of ${flow.length}`)}<button class="btn small sq" type="button" data-act="move" data-d="-1" ${at > 0 ? '' : 'disabled'} aria-label="${tr('흐름에서 앞으로', 'Earlier in the flow')}">←</button><button class="btn small sq" type="button" data-act="move" data-d="1" ${at < flow.length - 1 ? '' : 'disabled'} aria-label="${tr('흐름에서 뒤로', 'Later in the flow')}">→</button></span></div>
+      <span class="mv">${tr(`순서 ${at + 1} / ${flow.length}`, `${at + 1} of ${flow.length}`)}<button class="btn small sq" type="button" data-act="move" data-d="-1" ${at > 0 ? '' : 'disabled'} aria-label="${tr('앞으로', 'Earlier')}">←</button><button class="btn small sq" type="button" data-act="move" data-d="1" ${at < flow.length - 1 ? '' : 'disabled'} aria-label="${tr('뒤로', 'Later')}">→</button></span></div>
     ${r.running && S.edited[r.id] ? `<div class="note">${tr('이 역할은 현재 실행 중입니다. 변경한 설정은 다시 시작할 때 적용됩니다.', 'This role is running; changes take effect when it restarts.')}</div>` : ''}
     <div class="grp"><div class="gh"><b>${tr('수준', 'Level')}</b><span>${tr(`${word(KINDS, r.kind)} 역할 기준`, `For a ${word(KINDS, r.kind).toLowerCase()} role`)}${pre ? ` · ${tr('사용량', 'usage')} ${r.level === 'normal' ? tr('보통', 'standard') : tr(`보통의 ${times(r.w || 0, pre.normal.w)}`, `${times(r.w || 0, pre.normal.w)} standard`)}` : ''}</span></div>
       ${pre ? `<div class="seg" role="group" aria-label="${tr('수준', 'Level')}">${LEVELS.map(([lv, ko, en]) => `<button type="button" data-level="${lv}" aria-pressed="${r.level === lv}" title="${esc(spell(pre[lv]))} · ${times(pre[lv].w, pre.normal.w)}">${tr(ko, en)}</button>`).join('')}</div>` : ''}
       <span class="spell">${esc(spell(r))}</span>
-      ${r.level ? '' : `<span class="note">${tr('직접 설정한 값을 쓰고 있습니다. 수준을 누르면 그 값으로 바뀝니다.', 'Using settings made by hand. Pick a level to use its settings.')}</span>`}
-      <details class="hand"${r.level ? '' : ' open'}><summary>${tr('직접 설정 (역할 종류, 모델, 노력, 어드바이저, 서브에이전트)', 'Set by hand (kind, model, effort, advisor, subagents)')}</summary><div class="handbody">
-        <div class="field">${tr('역할 종류 (수준의 뜻이 달라집니다)', 'Kind (what each level means)')}${seg('kind', KINDS, r.kind, tr('역할 종류', 'Kind'))}</div>
-        <div class="field">${tr('모델', 'Model')}${seg('model', [...new Set([...prov.models, r.model])].map(x => [x, x]), r.model, tr('모델', 'Model'))}<span>${prov.models.includes(r.model) ? { fable: tr('가장 뛰어난 성능, 가장 높은 비용. 요금제에 따라 사용 크레딧으로 청구', 'Most capable and most expensive; on some plans it bills to usage credits.'), opus: tr('뛰어난 성능. 판단이 많은 역할에 적합', 'Highly capable. Suited to roles with many decisions.'), sonnet: tr('빠르고 균형 잡힌 성능. 대부분의 역할에 적합', 'Fast and balanced. Suited to most roles.'), haiku: tr('가장 빠르고 저렴함. 정리, 반복 작업에 적합', 'Fastest and least expensive. Suited to tidying and repetitive work.') }[r.model] || '' : unused}</span></div>
-        <div class="field">${tr('노력 수준', 'Effort')}${seg('effort', EFFORTS.map(x => [x, x]), r.effort, tr('노력 수준', 'Effort'))}<span>${tr('높을수록 깊이 사고하며 토큰을 더 사용합니다', 'Higher levels think more deeply and use more tokens.')}</span></div>
-        <div class="field${prov.advisors.length ? '' : ' off'}">${tr('어드바이저', 'Advisor')}${seg('advisor', [['', '없음', 'None'], ...[...new Set([...prov.advisors, ...(r.advisor ? [r.advisor] : [])])].map(x => [x, x])], r.advisor, tr('어드바이저', 'Advisor'))}<span>${
-          !prov.advisors.includes(r.advisor || prov.advisors[0]) ? unused
-          : r.advisor && !r.uses.advisor ? tr('역할 모델보다 낮아 쓰지 않습니다. 같거나 높은 모델을 고르십시오', 'Below the role\'s model, so not used. Pick the same or a higher model.')
-          : tr('방법을 정하기 전, 오류가 반복될 때, 끝내기 전에 더 강한 모델에게 조언을 구합니다. 조언에만 그 모델의 사용량이 듭니다', 'Before settling an approach, on a recurring error and before finishing, it asks a stronger model; only the advice uses that model.')}</span></div>
-        <div class="field${prov.subagents.length ? '' : ' off'}">${tr('서브에이전트 모델', 'Subagent model')}${seg('subagents', [['', '역할과 같게', 'Same as role'], ...[...new Set([...prov.subagents, ...(r.subagents ? [r.subagents] : [])])].map(x => [x, x])], r.subagents, tr('서브에이전트 모델', 'Subagent model'))}<span>${
-          r.subagents && !r.uses.subagents ? unused : tr('조사·검색을 맡기는 서브에이전트. haiku 로 두면 자료 읽기가 저렴해집니다', 'Subagents it sends to research and search; haiku makes the reading cheaper.')}</span></div>
-      </div></details></div>
-    <div class="rows">
-      <label class="row"><input type="checkbox" data-flag="worktree" ${r.worktree ? 'checked' : ''}><span class="t">${tr('자체 워크트리에서 작업', 'Work in its own worktree')}<small>${tr('다른 역할과 같은 파일을 덮어쓰지 않도록 합니다', 'Prevents overwriting other roles\' files.')}</small></span>${r.worktree ? `<span class="r">team/${esc(r.id)}</span>` : ''}</label>
+      ${r.level ? '' : `<span class="note">${tr('직접 설정한 값을 쓰고 있습니다. 수준을 누르면 그 값으로 바뀝니다.', 'Using settings made by hand. Pick a level to use its settings.')}</span>`}</div>
+    <div class="rows">      <label class="row"><input type="checkbox" data-flag="worktree" ${r.worktree ? 'checked' : ''}><span class="t">${tr('자체 워크트리에서 작업', 'Work in its own worktree')}<small>${tr('다른 역할과 같은 파일을 덮어쓰지 않도록 합니다', 'Prevents overwriting other roles\' files.')}</small></span>${r.worktree ? `<span class="r">team/${esc(r.id)}</span>` : ''}</label>
       <label class="row"><input type="checkbox" data-flag="lead" ${r.lead ? 'checked' : ''}><span class="t">${tr('리드', 'Lead')}<small>${tr('막힌 역할이 돌아오는 역할. 팀에 하나', 'Where blocked roles return. One per team.')}</small></span></label>
       <label class="row"><input type="checkbox" data-flag="readonly" ${r.readonly ? 'checked' : ''}><span class="t">${tr('읽기 전용', 'Read-only')}<small>${tr('파일을 수정하지 않고 검토만 수행 (검사 역할에 적합)', 'Reviews without editing files (for reviewers).')}</small></span></label>
       <label class="row">${tr('담당 폴더', 'Owned folders')}<input class="owns" id="fowns" value="${esc(r.owns)}" placeholder="docs/spec/" spellcheck="false"></label>
@@ -1125,13 +1192,28 @@ function drawDetail() {
         <span class="small muted">${tr('컨텍스트는 요청마다 다시 읽는 분량입니다. 기준을 넘고 쉬면 노트를 남기고 새로 시작해 사용량을 줄입니다. 세션 이름은 그대로라 메시지는 계속 받습니다.', 'Context is re-read with every request. Past the threshold and idle, the role leaves notes and starts fresh to use less; its name stays, so messages still reach it.')}</span>
       </div>
     </div>
+  </div>
+  <div>
+    <h3>${tr('모델', 'Model')}${r.level ? '' : `<span class="chip lead">${tr('직접 설정', 'Custom')}</span>`}</h3>
+      <div class="handbody">
+        <div class="field">${tr('역할 종류 (수준의 뜻이 달라집니다)', 'Kind (what each level means)')}${seg('kind', KINDS, r.kind, tr('역할 종류', 'Kind'))}</div>
+        <div class="field">${tr('모델', 'Model')}${seg('model', [...new Set([...prov.models, r.model])].map(x => [x, x]), r.model, tr('모델', 'Model'))}<span>${prov.models.includes(r.model) ? { fable: tr('가장 뛰어난 성능, 가장 높은 비용. 요금제에 따라 사용 크레딧으로 청구', 'Most capable and most expensive; on some plans it bills to usage credits.'), opus: tr('뛰어난 성능. 판단이 많은 역할에 적합', 'Highly capable. Suited to roles with many decisions.'), sonnet: tr('빠르고 균형 잡힌 성능. 대부분의 역할에 적합', 'Fast and balanced. Suited to most roles.'), haiku: tr('가장 빠르고 저렴함. 정리, 반복 작업에 적합', 'Fastest and least expensive. Suited to tidying and repetitive work.') }[r.model] || '' : unused}</span></div>
+        <div class="field">${tr('노력 수준', 'Effort')}${seg('effort', EFFORTS.map(x => [x, x]), r.effort, tr('노력 수준', 'Effort'))}<span>${tr('높을수록 깊이 사고하며 토큰을 더 사용합니다', 'Higher levels think more deeply and use more tokens.')}</span></div>
+        <div class="field${prov.advisors.length ? '' : ' off'}">${tr('어드바이저', 'Advisor')}${seg('advisor', [['', '없음', 'None'], ...[...new Set([...prov.advisors, ...(r.advisor ? [r.advisor] : [])])].map(x => [x, x])], r.advisor, tr('어드바이저', 'Advisor'))}<span>${
+          !prov.advisors.includes(r.advisor || prov.advisors[0]) ? unused
+          : r.advisor && !r.uses.advisor ? tr('역할 모델보다 낮아 쓰지 않습니다. 같거나 높은 모델을 고르십시오', 'Below the role\'s model, so not used. Pick the same or a higher model.')
+          : tr('방법을 정하기 전, 오류가 반복될 때, 끝내기 전에 더 강한 모델에게 조언을 구합니다. 조언에만 그 모델의 사용량이 듭니다', 'Before settling an approach, on a recurring error and before finishing, it asks a stronger model; only the advice uses that model.')}</span></div>
+        <div class="field${prov.subagents.length ? '' : ' off'}">${tr('서브에이전트 모델', 'Subagent model')}${seg('subagents', [['', '역할과 같게', 'Same as role'], ...[...new Set([...prov.subagents, ...(r.subagents ? [r.subagents] : [])])].map(x => [x, x])], r.subagents, tr('서브에이전트 모델', 'Subagent model'))}<span>${
+          r.subagents && !r.uses.subagents ? unused : tr('조사·검색을 맡기는 서브에이전트. haiku 로 두면 자료 읽기가 저렴해집니다', 'Subagents it sends to research and search; haiku makes the reading cheaper.')}</span></div>
+      </div>
+    <div class="acts" style="margin-top:auto"><span class="saved" id="saved" aria-live="polite"></span><button class="btn danger" type="button" id="rdel">${tr('역할 삭제', 'Delete role')}</button></div>
+  </div>
+  <div>
     <div class="grp">
       <div class="gh"><div class="ptabs" role="tablist" aria-label="${tr('지시문', 'Prompt')}"><button type="button" role="tab" id="tmine" aria-selected="${S.ptab === 'mine'}">${tr('지시문', 'Prompt')}</button><button type="button" role="tab" id="tfull" aria-selected="${S.ptab === 'full'}">${tr('최종 미리보기', 'Final preview')}</button></div><code class="muted">${esc(r.file || '')}</code></div>
-      ${S.ptab === 'mine' ? `<textarea class="prompt" id="ftext" spellcheck="false" aria-labelledby="tmine">${esc(r.text)}</textarea>` : `<pre class="prompt" id="ffull" role="tabpanel" aria-labelledby="tfull">${esc(FULL[r.id] ?? tr('불러오는 중…', 'Loading…'))}</pre>`}
     </div>
-    <div class="acts">${r.pane ? `<button class="btn" type="button" id="rgo">${tr('창으로 이동', 'Go to window')}</button>` : ''}
-      ${r.running ? `<button class="btn" type="button" id="rstop">${tr('끄기', 'Stop')}</button>` : `<button class="btn primary" type="button" id="rstart">▶ ${tr('시작', 'Start')}</button>`}
-      <button class="btn danger" type="button" id="rdel">${tr('역할 삭제', 'Delete role')}</button><span class="saved" id="saved" aria-live="polite"></span></div>`;
+    ${S.ptab === 'mine' ? `<textarea class="prompt" id="ftext" spellcheck="false" aria-labelledby="tmine">${esc(r.text)}</textarea>` : `<pre class="prompt" id="ffull" role="tabpanel" aria-labelledby="tfull">${esc(FULL[r.id] ?? tr('불러오는 중…', 'Loading…'))}</pre>`}
+  </div>`;
   const save = async (fields, text) => {
     $('#saved').textContent = tr('저장 중…', 'Saving…');
     const res = await post('/team/role', { ...P(), id: r.id, fields, text });
@@ -1420,6 +1502,7 @@ const ACT = {
   addopen: () => { S.adding = true; redraw(); $('#addname').focus(); },
   addcancel: () => { S.adding = false; redraw(); },
   ai: () => aiOpen(),
+  airole: () => { const n = ($('#addname') || {}).value || ''; aiOpen('role', n.trim() ? tr(`'${n.trim()}' 역할을 추가하려고 합니다. `, `I want to add a role, '${n.trim()}'. `) : ''); },
   tsave: () => ask(tr('내 템플릿으로 저장', 'Save as my template'), tr('다른 프로젝트에서도 이 팀을 선택할 수 있습니다. 이름은 영문 소문자와 - 로 입력하십시오.', 'This team can then be chosen in other projects. Use lowercase letters and hyphens.'),
     tr('저장', 'Save'), async v => { const r = await post('/team/save', { ...P(), id: v }); toast(r.say); load(); }, S.project.toLowerCase().replace(/[^a-z0-9-]+/g, '-')),
   disband: () => { const t = team(), n = t.roles.filter(r => r.pane).length;

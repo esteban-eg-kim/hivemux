@@ -955,7 +955,7 @@ def letters():
 # hivemux-office --team-api 에 묻는다. 팀 파일은 그 컴퓨터에 그대로 있고 그쪽 hivemux-team 이 고친다.
 # 그 프로젝트 목록은 몇 초 둔다 (페이지는 2초마다 묻는다).
 _RPROJ = {}     # host -> (time, projects) / 호스트 -> (시각, 프로젝트)
-TEAM_WAIT = {"assist": 260, "summary": 200, "up": 90, "down": 90, "trust": 60, "use": 60, "disband": 90}   # seconds / 초
+TEAM_WAIT = {"assist": 260, "assist/role": 60, "summary": 200, "up": 90, "down": 90, "trust": 60, "use": 60, "disband": 90}   # seconds / 초
 
 
 def remote_team(host, args, timeout=15):
@@ -1077,17 +1077,20 @@ def team_post(action, req):
     elif action == "diet":
         ok, msg = team_call(teams.diet_now, project, str(req.get("id", "")))
     elif action == "assist":
-        ok, msg = team_call(teams.assist, project, [m for m in (req.get("messages") or []) if isinstance(m, dict)][-12:])
+        ok, msg = team_call(teams.assist, project, [m for m in (req.get("messages") or []) if isinstance(m, dict)][-12:],
+                            "role" if req.get("mode") == "role" else "team")
         return {"ok": ok, "say": msg if isinstance(msg, str) else "", **(msg if ok and isinstance(msg, dict) else {})}
     elif action == "assist/apply":
         ok, msg = team_call(teams.assist_apply, project, req.get("plan") or {})
+    elif action == "assist/role":
+        ok, msg = team_call(teams.assist_role, project, req.get("role") or {})
     elif action == "question/done":
         ok, msg = team_call(teams.question_done, project, int(req.get("index", -1)))
     elif action == "save":
         ok, msg = team_call(teams.save, str(req.get("id", "")), project)
     else:
         return {"ok": False, "say": "?"}
-    return {"ok": ok, "say": msg if isinstance(msg, str) else "", "id": msg if action == "role/add" and ok else None}
+    return {"ok": ok, "say": msg if isinstance(msg, str) else "", "id": msg if action in ("role/add", "assist/role") and ok else None}
 
 
 def ping(port):

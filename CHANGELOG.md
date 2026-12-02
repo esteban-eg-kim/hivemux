@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- Teams: adding a role can be talked through with the team assistant. **Make it with AI** in the add form opens
+  its panel for that one role: say what it should do, and it settles the role with you from the team and the
+  project (its level and settings, and where its work overlaps another role's), with a prompt of its own that
+  names whom it takes work from and hands it to. Review it, ask for changes, and **Add this role** adds it as it is.
+- API terminal: what was printed while the pane was narrower (a smaller client attached, and tmux sizes the window
+  to the latest one) stayed folded that narrow after it went wide again. A resize now draws the answers, tool
+  results and your lines again at the new width, as Claude Code does.
+- Teams: the Setup tab is laid out across the page. The team's ways (mode, done notifications, pages) sit in one
+  strip, the roles in a row (the lead first, then Add a role), and the chosen role's sheet spreads in three columns
+  under them: the role and how it works, its model, its prompt. Nothing folds and the sheet no longer runs far below
+  the chart. "Flow" is now "order", as it only sets where a role is listed (the sidebar, the report), and the title
+  row with its tabs stays at the top while the page scrolls.
+
 ## 0.1.100 — 2026-12-01
 
 - API terminal: the name others find a session by (a team lead asked to message "wooriga-perf") stayed an old

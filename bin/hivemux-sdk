@@ -1081,28 +1081,35 @@ class Transcript:
         self.pending, self.group, self.failed, self.inner = {}, {}, [], {}
 
     def put(self, lines):
-        self.out("\n".join(lines))
+        """lines, or a function of the width giving them: that is drawn again at the new width on a resize (Pinned.again())
+        줄, 또는 너비를 받아 줄을 주는 함수: 그것은 크기가 바뀌면 새 너비로 다시 그린다 (Pinned.again())"""
+        if callable(lines):
+            self.out(render=lambda w: "\n".join(lines(w)))
+        else:
+            self.out("\n".join(lines))
 
     def flush(self):
         if self.group:
             self.put(["", group_line(self.group)])
             self.group = {}
         for lines in self.failed:
-            self.put([""] + lines)
+            self.put(lambda w, lines=lines: [""] + lines(w))
         self.failed = []
 
     def user(self, text, mark="❯", color=GRAY):
         self.flush()
-        self.put([""] + user_lines(text, cols(), mark, color))
+        self.put(lambda w: [""] + user_lines(text, w + 1, mark, color))
 
     def text(self, md, error=False):
         self.flush()
         if error:
-            self.put([f"  {GRAY}⎿{RST}  {RED}API Error: {fit(md.strip(), cols() - 18)}{RST}"])
+            self.put(lambda w: [f"  {GRAY}⎿{RST}  {RED}API Error: {fit(md.strip(), w - 17)}{RST}"])
             return
-        lines = render_md(md, cols() - 1)
-        lines[0] = f"{WHITE}⏺{RST} " + lines[0][2:]
-        self.put([""] + lines)
+        def draw(w):
+            lines = render_md(md, w)
+            lines[0] = f"{WHITE}⏺{RST} " + lines[0][2:]
+            return [""] + lines
+        self.put(draw)
 
     def note(self, *lines):
         self.flush()
@@ -1111,10 +1118,12 @@ class Transcript:
     def system(self, msg, color=GRAY):
         """A notice of its own, grey, as Claude Code's / Claude Code 처럼 회색 알림"""
         self.flush()
-        rows = []
-        for k, para in enumerate(msg.split("\n")):
-            rows += fold([(para, color, "")], cols() - 1, f"{GRAY}⏺{RST} " if k == 0 else "  ", "  ")
-        self.put([""] + rows)
+        def draw(w):
+            rows = []
+            for k, para in enumerate(msg.split("\n")):
+                rows += fold([(para, color, "")], w, f"{GRAY}⏺{RST} " if k == 0 else "  ", "  ")
+            return [""] + rows
+        self.put(draw)
 
     def reply(self, *lines):
         """Under the user's line: ⎿ and what came of it / 사용자 줄 아래: ⎿ 와 그 결과"""
@@ -1138,15 +1147,16 @@ class Transcript:
         name, inp = self.pending.pop(tid, (None, None))
         if not name or name in SILENT:
             return
-        w = cols() - 1
+        cwd = self.cwd
         if name in COLLAPSE:
             k = COLLAPSE[name]
             self.group[k] = self.group.get(k, 0) + 1
             if is_error:
-                self.failed.append(tool_lines(name, inp, content, True, extra, self.cwd, w))
+                self.failed.append(lambda w: tool_lines(name, inp, content, True, extra, cwd, w))
             return
         self.flush()
-        self.put([""] + tool_lines(name, inp, content, is_error, extra, self.cwd, w, self.inner.pop(tid, 0)))
+        inner = self.inner.pop(tid, 0)
+        self.put(lambda w: [""] + tool_lines(name, inp, content, is_error, extra, cwd, w, inner))
 
     def end(self):
         self.flush()
@@ -1257,6 +1267,15 @@ class Pinned:
         # the last lines printed, to print again on a resize (below) and to scroll back through (scroll())
         # 마지막에 찍은 줄. 크기가 바뀌면 다시 찍고 (아래) 위로 스크롤해 본다 (scroll())
         self.past = __import__("collections").deque(maxlen=5000)
+        # what was printed, each with the function that draws it at a width (None: lines as they are), and the width
+        # past was drawn at: a resize draws them again at the new one (rewrap()), as Claude Code does. Folded once at
+        # the width they came in, an answer printed while a narrower client was attached (tmux sizes the window to the
+        # latest) stayed narrow after it went wide again
+        # 찍은 것과 그것을 어떤 너비로 그리는 함수 (None: 줄 그대로), 그리고 past 를 그린 너비: 크기가 바뀌면 새 너비로
+        # 다시 그린다 (rewrap(), Claude Code 처럼). 올 때의 너비로 한 번만 접으면, 좁은 클라이언트가 붙어 있는 동안
+        # (tmux 는 창을 마지막 클라이언트 크기로 맞춘다) 찍힌 답이 창이 다시 넓어져도 좁게 남았다
+        self.blocks = __import__("collections").deque(maxlen=2000)
+        self.wrapped = cols()
         self.back = 0               # lines scrolled back from the end (0: following it) / 끝에서 위로 올린 줄 (0: 끝을 따른다)
         self.on_scroll = lambda: None   # the prompt's rows show it (set by run) / 입력창 줄이 그것을 보인다 (run 이 정한다)
         self.want = lambda: 1       # the rows the input takes now (set by run) / 지금 입력이 차지하는 줄 수 (run 이 정한다)
@@ -1314,6 +1333,7 @@ class Pinned:
             sys.__stdout__.write("\x1b[r\x1b[H\x1b[2J")
             self.row = 0
             self.past.clear()
+            self.blocks.clear()
             self.back = 0
             self.place()
 
@@ -1340,11 +1360,17 @@ class Pinned:
             sys.__stdout__.write(f"\x1b[>4m\x1b[r\x1b[{self.lines()};1H\r\n")
             sys.__stdout__.flush()
 
-    def out(self, text=""):
+    def out(self, text="", render=None):
+        """text, or render: a function of the width (the columns less one) giving it, drawn again on a resize
+        text, 또는 render: 너비 (칸 수 빼기 하나) 를 받아 그것을 주는 함수. 크기가 바뀌면 다시 그린다"""
+        if render:
+            text = render(cols() - 1)
         if not self.on:
             print(plain(str(text)) if not sys.__stdout__.isatty() else text, flush=True)
             return
         lines = str(text).split("\n")
+        self.rewrap()
+        self.blocks.append((render, lines))
         self.past.extend(lines)
         if self.back:
             # scrolled back: what is read stays where it is, as in Claude Code; the new lines wait below
@@ -1424,6 +1450,22 @@ class Pinned:
             self.row = row
         self.on_scroll()
 
+    def rewrap(self):
+        """past drawn again at the width now, if it changed: the last blocks, as many as fill it
+        너비가 바뀌었으면 past 를 지금 너비로 다시 그린다: 그것을 채울 만큼의 마지막 조각들"""
+        w = cols()
+        if w == self.wrapped:
+            return
+        self.wrapped, out, n = w, [], 0
+        for render, lines in reversed(self.blocks):
+            out.append(str(render(w - 1)).split("\n") if render else lines)
+            n += len(out[-1])
+            if n >= self.past.maxlen:
+                break
+        self.past.clear()
+        for lines in reversed(out):
+            self.past.extend(lines)
+
     def again(self):
         """A resize, as Claude Code's: an empty screen, the last lines printed again at the new width and the region
         and prompt placed under them. tmux rewraps what is on screen to the new width, so the prompt's rows (a rule as
@@ -1432,6 +1474,7 @@ class Pinned:
         크기 바꿈 (Claude Code 처럼): 빈 화면에 마지막 줄을 새 폭으로 다시 찍고, 그 아래에 영역과 입력창을 놓는다. tmux 는
         화면의 줄을 새 폭으로 다시 감아서, 입력창 줄 (옛 폭만큼 긴 선은 두 줄이 됐다) 이 입력창이 아는 자리에 없었고,
         그것을 지우면 조각이 출력에 남았다: 맨 위에 그려진 입력창, 줄 사이의 스피너 조각 ("3 6 9 24")"""
+        self.rewrap()
         rows = self.lines()
         room = rows - (5 + max(self.INPUT, min(self.want(), max(self.INPUT, rows // 2 - 5))))
         w, tail, left = cols(), [], room
