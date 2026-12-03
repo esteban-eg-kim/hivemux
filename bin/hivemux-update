@@ -33,7 +33,7 @@ DATA="${XDG_DATA_HOME:-$HOME/.local/share}/hivemux"
 NEW_FILE="$DATA/update-new"           # the newer version, while there is one (the sidebars and the office read it) / 더 새 버전 (사이드바와 사무실이 읽는다)
 CHECKED="$DATA/update-check"          # when it last looked / 마지막으로 확인한 때
 LOG="$DATA/update.log"
-REPO=esteban-eg-kim/hivemux
+REPO=hivemux/hivemux
 DAY=72000                             # 20 hours: once a day, give or take when the Mac wakes / 하루에 한 번쯤
 say() { local v="${HIVEMUX_LANG:-$("$TMUX_BIN" show -gqv @hivemux-lang 2>/dev/null)}"; if [[ "${v:-$LANG}" == ko* ]]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
 t() { "$TMUX_BIN" "$@" 2>/dev/null; }
@@ -49,6 +49,38 @@ kind() {
   if [ -e "$HM_ROOT/.git" ]; then
     if [ "$(git -C "$HM_ROOT" config core.sparseCheckout)" = true ]; then echo git; else echo dev; fi
   else echo other; fi
+}
+
+# The tap brew installed this copy from, read from its install receipt: hivemux/tap, or esteban-eg-kim/tap for
+# copies installed before the move to the hivemux organization
+# brew 가 이 사본을 설치한 tap. 설치 기록에서 읽는다: hivemux/tap, 또는 hivemux 조직으로 옮기기 전에 설치한
+# 사본은 esteban-eg-kim/tap
+OLD_TAP=esteban-eg-kim/tap NEW_TAP=hivemux/tap
+tap_of() {
+  local t; t="$(sed -n 's/.*"tap": *"\([^"]*\)".*/\1/p' "${HM_ROOT%/libexec}/INSTALL_RECEIPT.json" 2>/dev/null | head -1)"
+  echo "${t:-$NEW_TAP}"
+}
+
+# A copy from the old tap moves to the new one, the way brew's own tap_migrations does it: tap the new one, then
+# point the install receipts at it. The old tap keeps its last formula, so copies too old to know this still reach
+# this version and move on their next update. On any failure it stays on the old tap and tries again next time.
+# 옛 tap 사본은 새 tap 으로 옮긴다. brew 의 tap_migrations 와 같은 방법: 새 tap 을 받고 설치 기록이 그곳을 가리키게
+# 한다. 옛 tap 은 마지막 포뮬러를 남겨 두므로, 이것을 모르는 오래된 사본도 이 버전까지 와서 다음 업데이트 때
+# 옮겨 온다. 어디서든 실패하면 옛 tap 에 남고 다음에 다시 한다.
+move_tap() {
+  [ "$(tap_of)" = "$OLD_TAP" ] || return 0
+  brew tap -q "$NEW_TAP" >/dev/null 2>&1 || { log "tap $NEW_TAP failed, staying on $OLD_TAP"; return 1; }
+  local r
+  for r in "$(brew --cellar)"/hivemux/*/INSTALL_RECEIPT.json; do
+    [ -f "$r" ] && sed -i '' "s#\"tap\": *\"$OLD_TAP\"#\"tap\": \"$NEW_TAP\"#" "$r"
+  done
+  [ "$(tap_of)" = "$NEW_TAP" ] || return 1
+  log "moved from $OLD_TAP to $NEW_TAP"
+  # with both taps, a bare "brew upgrade hivemux" asks which one: drop the old tap, which brew refuses while
+  # something else installed from it is still there (dockpin, winlego)
+  # 두 tap 이 다 있으면 "brew upgrade hivemux" 가 어느 쪽인지 묻는다: 옛 tap 을 뺀다. 거기서 설치한 다른 것이
+  # 남아 있으면 brew 가 거절한다 (dockpin, winlego)
+  brew untap -q "$OLD_TAP" >/dev/null 2>&1 || true
 }
 
 # The newest release (empty when offline): the higher of hivemux.dev and GitHub's latest release, so a site left
@@ -101,10 +133,11 @@ apply() { # apply <new>
   log "update $cur -> $1 ($k)"
   case "$k" in
     brew)
+      move_tap
       # the tap alone, not all of Homebrew: seconds, not minutes / tap 만 받는다: 몇 분이 아니라 몇 초
-      tap="$(brew --repo esteban-eg-kim/tap 2>/dev/null)"
+      tap="$(brew --repo "$(tap_of)" 2>/dev/null)"
       { [ -d "$tap/.git" ] && git -C "$tap" pull -q --ff-only; } || brew update -q
-      HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew upgrade -q esteban-eg-kim/tap/hivemux 2>&1 | grep -v '^$' ;;
+      HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew upgrade -q "$(tap_of)/hivemux" 2>&1 | grep -v '^$' ;;
     git) git -C "$HM_ROOT" pull -q --ff-only || return 1 ;;
     *) return 1 ;;
   esac

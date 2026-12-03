@@ -167,7 +167,7 @@ hivemux를 `~/.local/share/hivemux/src`에 받고 `hivemux setup`을 실행합�
 Homebrew (macOS):
 
 ```sh
-brew install esteban-eg-kim/tap/hivemux
+brew install hivemux/tap/hivemux
 hivemux setup
 ```
 
