@@ -75,6 +75,32 @@ Keys inside tmux: Option+1..9 jump · Option+0 oldest waiting · Option+O open p
                   prefix C new named Claude · prefix b hide sidebar · prefix H last remote host
                   prefix B bee office (or the 🐝 button at the top of the sidebar)
 U
+  local e; e="$(extensions)"
+  [ -z "$e" ] || printf '\nExtensions (hivemux <name> runs hivemux-<name>): %s\n' "$e"
+}
+
+# Extensions, the way git finds git-lfs: "hivemux <name>" runs a hivemux-<name> found on PATH, installed apart
+# (hivemux-swarm: brew install hivemux/tap/hivemux-swarm). hivemux only hands the command over and never waits on
+# one, so a missing or broken extension changes nothing else. Names hivemux itself uses (bin/hivemux-*) are not
+# extensions: on Homebrew those are on PATH too, and "hivemux panes" stays an unknown command
+# 확장. git 이 git-lfs 를 찾는 방식: "hivemux <이름>" 은 PATH 의 hivemux-<이름> 을 실행한다. 확장은 따로 설치한다
+# (hivemux-swarm: brew install hivemux/tap/hivemux-swarm). hivemux 는 명령을 넘기기만 하고 확장에 기대지 않으므로,
+# 확장이 없거나 망가져도 다른 것은 그대로다. hivemux 가 스스로 쓰는 이름 (bin/hivemux-*) 은 확장이 아니다:
+# Homebrew 에서는 그것도 PATH 에 있지만 "hivemux panes" 는 그대로 모르는 명령이다
+extension() { # extension <name> -> path of hivemux-<name>, or fail
+  [[ "$1" =~ ^[a-z][a-z0-9-]*$ ]] && [ ! -e "$HM_BIN/hivemux-$1" ] && command -v "hivemux-$1"
+}
+extensions() { # installed extension names, one line
+  local d f n seen=" " dirs
+  IFS=: read -ra dirs <<< "$PATH"
+  for d in "${dirs[@]}"; do
+    for f in "$d"/hivemux-*; do
+      n="${f##*/hivemux-}"
+      [ -x "$f" ] && [ ! -d "$f" ] && [[ "$n" =~ ^[a-z][a-z0-9-]*$ ]] && [ ! -e "$HM_BIN/hivemux-$n" ] || continue
+      case "$seen" in *" $n "*) ;; *) seen="$seen$n " ;; esac
+    done
+  done
+  seen="${seen# }"; echo "${seen% }"
 }
 
 ask() { # ask "question" default(y|n) -> 0 yes
@@ -646,5 +672,7 @@ case "${1:-help}" in
   account) shift; exec "$HM_BIN/hivemux-account" "$@" ;;
   version|-v|--version) echo "hivemux $VERSION" ;;
   help|-h|--help) usage ;;
-  *) usage; exit 2 ;;
+  *)
+    if x="$(extension "$1")"; then shift; HIVEMUX_BIN="$HM_BIN" exec "$x" "$@"; fi
+    usage; exit 2 ;;
 esac
