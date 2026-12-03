@@ -330,6 +330,33 @@ pre.prompt { background: var(--code-bg); color: var(--code-fg); max-height: 480p
 .offer b { font-size: 15px; } .offer p { margin: 0; font-size: 13px; color: var(--fg2); line-height: 1.55; }
 .offer .btn { align-self: flex-start; }
 
+/* ── the board tab: questions to answer, the lead's board, each role's notes / 판 탭: 답할 질문, 리드의 판, 역할마다 노트 ── */
+.bd { display: flex; flex-direction: column; gap: 24px; max-width: 1440px; }
+.bd .sec em.n { margin-left: 0; background: var(--alert); color: #fff; border-radius: 999px; padding: 0 8px; font-style: normal; font-size: 12px; }
+.bq { padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
+.bq .qh { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bq pre { margin: 0; white-space: pre-wrap; font: inherit; font-size: 14px; color: var(--fg2); max-height: 260px; overflow: auto; }
+.bq .ans { display: flex; gap: 8px; align-items: flex-start; }
+.bq textarea { flex: 1; min-height: 40px; resize: vertical; font: inherit; padding: 8px 10px; border: 1px solid var(--edge); border-radius: 10px; background: var(--soft); color: var(--fg); }
+.bq .picks { display: flex; flex-wrap: wrap; gap: 6px; }
+.bq .picks button { border: 1px solid var(--edge); background: transparent; color: var(--fg); border-radius: 999px; padding: 2px 12px; font-size: 13px; min-height: 30px; }
+.bq .picks button:hover { border-color: var(--honey); }
+.bbar { position: sticky; bottom: 12px; display: flex; align-items: center; gap: 12px; padding: 10px 14px; box-shadow: 0 6px 20px rgba(0,0,0,.08); }
+.bbar span { flex: 1; font-size: 13px; color: var(--muted); }
+.bboard { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+.bboard .card, .broles .card { padding: 14px 16px; }
+.bboard h3 { margin: 0 0 6px; font-size: 14px; color: var(--muted); }
+.bboard .card.me { border-color: var(--honey); background: var(--honey-bg); }
+.md { font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; } .md p { margin: 2px 0; } .md ul { margin: 2px 0; padding-left: 18px; } .md li { margin: 2px 0; }
+.md code { font-size: 12.5px; background: var(--soft2); padding: 0 4px; border-radius: 4px; }
+.md .blk { color: var(--alert); font-weight: 700; }
+.broles { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+.broles .rh { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; } .broles .rh time { margin-left: auto; font-size: 12px; color: var(--muted); }
+.broles .lbl { font-size: 12px; color: var(--muted); margin-top: 6px; font-weight: 700; }
+.broles .md { max-height: 220px; overflow: auto; }
+.broles .card.stale { opacity: .6; }
+.bempty { padding: 14px 16px; color: var(--muted); font-size: 14px; }
+
 /* ── the report tab / 리포트 탭 ── */
 .rep { display: flex; flex-direction: column; gap: 24px; }
 .rrow { display: grid; gap: 20px; align-items: start; grid-template-columns: minmax(0, 1fr) minmax(280px, 400px); }
@@ -469,6 +496,7 @@ td { padding: 8px 12px; border-bottom: 1px solid var(--line2); }
   <div class="ttl" id="ttl"><h1>&nbsp;</h1><p data-t="불러오는 중…|Loading…">불러오는 중…</p></div>
   <div class="tabs" role="tablist" id="tabs" hidden>
     <button class="tab" role="tab" type="button" id="tab-progress" data-tab="progress" aria-controls="main" data-t="진행|Progress">진행</button>
+    <button class="tab" role="tab" type="button" id="tab-board" data-tab="board" aria-controls="main" data-t="판|Board">판</button>
     <button class="tab" role="tab" type="button" id="tab-setup" data-tab="setup" aria-controls="main" data-t="구성|Setup">구성</button>
     <button class="tab" role="tab" type="button" id="tab-report" data-tab="report" aria-controls="main" data-t="리포트|Report">리포트</button>
   </div>
@@ -498,7 +526,7 @@ try { L = localStorage.getItem('hivemux-lang') || L; } catch (e) { /* private wi
 const words = () => document.querySelectorAll('[data-t]').forEach(el => { const [ko, en] = el.dataset.t.split('|'); el.textContent = tr(ko, en); });
 words();
 const FULL = {};                     // role -> its last final preview / 역할 -> 마지막 최종 미리보기
-const TABS = ['progress', 'setup', 'report'];
+const TABS = ['progress', 'board', 'setup', 'report'];
 const q0 = new URLSearchParams(location.search);
 // /team with no project (the office's Team link) comes back to the team and tab seen last
 // 프로젝트 없는 /team (사무실의 팀 링크) 은 마지막에 보던 팀과 탭으로 돌아온다
@@ -672,6 +700,7 @@ function render() {
   if (!t) return renderStart(m);
   if (S.tab === 'setup') renderSetup(m);
   else if (S.tab === 'report') renderReport(m);
+  else if (S.tab === 'board') renderBoard(m);
   else renderProgress(m);
   live();
 }
@@ -754,6 +783,7 @@ function live() {
     const items = forMe(t); put('#p-inbox', inbox(t, items)); put('#p-n', items.length ? String(items.length) : '');
   }
   if (S.tab === 'setup' && $('#s-chart')) { put('#s-chart', orgChart(t)); sheetLive(); }
+  if (S.tab === 'board' && $('#b-qs')) boardLive(t);
 }
 
 // ── the team assistant: questions about the team, answered from the project, with changes to apply ─────────
@@ -1084,6 +1114,104 @@ function inbox(t, items) {
       ${r.dieting ? '' : `<div class="iacts"><button class="btn" type="button" data-act="dietnow" data-id="${r.id}">${tr('지금 다이어트', 'Diet now')}</button></div>`}</div>`);
   });
   return html.join('') || `<div class="card item quiet"><p>${tr('지금 확인할 것이 없습니다. 역할이 질문하거나 권한을 요청하면 여기에 표시됩니다.', 'Nothing needs you right now. Questions and permission requests from the roles show here.')}</p></div>`;
+}
+
+// ── the board: questions answered here, the lead's board (.hivemux/board.md), each role's notes ────────────
+// ── 판: 여기서 답하는 질문, 리드의 판 (.hivemux/board.md), 역할마다 노트 ──────────────────────────────────
+// Answers go straight to the role that asked, one message per role (bin/hivemux-team question_answer); drafts
+// stay in S.drafts so a poll that redraws the questions keeps what is typed
+// 답은 질문한 역할에게 바로, 역할마다 한 메시지로 간다 (bin/hivemux-team question_answer). 쓰던 답은 S.drafts 에
+// 두어, 질문을 다시 그려도 입력한 것이 남는다
+S.drafts = {};
+// a little markdown: headings, bullets, **bold**, `code`, [막음]/[blocks] / 조금의 마크다운: 제목, 목록, 굵게, 코드, [막음]
+function mdLite(text) {
+  const inl = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\[(막음|blocks?)\]/gi, '<span class="blk">[$1]</span>');
+  let out = '', list = false;
+  for (const raw of String(text || '').split('\n')) {
+    const l = raw.trimEnd(), b = l.match(/^\s*(?:[-*]|\d+[.)])\s+(.*)/);
+    if (b) { if (!list) { out += '<ul>'; list = true; } out += `<li>${inl(b[1])}</li>`; continue; }
+    if (list) { out += '</ul>'; list = false; }
+    if (!l.trim()) continue;
+    const h = l.match(/^#{1,6}\s+(.*)/);
+    out += h ? `<p><b>${inl(h[1])}</b></p>` : `<p>${inl(l)}</p>`;
+  }
+  return out + (list ? '</ul>' : '');
+}
+// the role a question came from: the longest role name in its heading / 질문한 역할: 제목에 든 가장 긴 역할 이름
+const qRole = (t, q) => t.roles.filter(r => q.head.includes(r.name)).sort((a, b) => b.name.length - a.name.length)[0] || leadOf(t);
+// the choices a question offers ("A. …", "(추천) B. …"), for one-click picks / 질문의 선택지 ("A. …"), 한 번에 고르게
+const qPicks = q => [...new Set((q.body.match(/^\s*[-*]?\s*(?:\(추천\)\s*|\(recommended\)\s*)?([A-F])[.)]\s/gmi) || []).map(x => x.match(/([A-F])[.)]/i)[1].toUpperCase()))];
+function renderBoard(m) {
+  m.className = 'cols';
+  m.innerHTML = `<div class="bd" style="grid-column:1/-1">
+    <section aria-labelledby="h-bq"><h2 class="sec" id="h-bq">${tr('답을 기다리는 질문', 'Questions waiting for you')}<em class="n" id="b-n"></em><em>${tr('질문한 역할에게 바로 갑니다', 'Answers go straight to the role that asked')}</em></h2>
+      <div class="stack" id="b-qs"></div>
+      <div class="card bbar" id="b-bar"><span id="b-info"></span><button class="btn primary" type="button" data-act="qsendall" id="b-all">${tr('모두 보내기', 'Send all')}</button></div></section>
+    <section aria-labelledby="h-bb"><h2 class="sec" id="h-bb">${tr('리드의 판', "The lead's board")}<em id="b-at"></em></h2><div id="b-board"></div></section>
+    <section aria-labelledby="h-br"><h2 class="sec" id="h-br">${tr('역할별 진행', 'Each role')}<em>${tr('역할 노트의 지금 상태와 바로 이어 할 일', 'From each role\'s notes: now and next')}</em></h2><div class="broles" id="b-roles"></div></section></div>`;
+  S.bqKey = null;
+  m.oninput = e => { const ta = e.target.closest('textarea[data-q]'); if (ta) { S.drafts[ta.dataset.q] = ta.value; boardBar(team()); } };
+  m.onkeydown = e => { const ta = e.target.closest('textarea[data-q]'); if (ta && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); sendAnswers([+ta.dataset.q]); } };
+}
+function boardLive(t) {
+  const qs = t.questions || [], key = KEY() + qs.map(q => q.i + q.head).join('|');
+  if (S.bqKey !== key) {   // only when the questions change, so typing is not lost / 질문이 바뀔 때만: 입력이 사라지지 않게
+    S.bqKey = key;
+    const open = new Set(qs.map(q => String(q.i)));
+    Object.keys(S.drafts).forEach(k => { if (!open.has(k)) delete S.drafts[k]; });
+    $('#b-qs').innerHTML = qs.length ? qs.map(q => {
+      const r = qRole(t, q), picks = qPicks(q);
+      return `<div class="card bq"><div class="qh"><span class="chip lead">${esc(r ? r.name : '?')}</span><b>${esc(q.head.replace(/\s*\((?:답을 기다림|waiting[^)]*)\)/i, ''))}</b></div>
+        ${q.body ? `<pre>${esc(q.body)}</pre>` : ''}
+        ${picks.length ? `<div class="picks">${picks.map(p => `<button type="button" data-act="qpick" data-q="${q.i}" data-v="${p}">${p}</button>`).join('')}</div>` : ''}
+        <div class="ans"><label class="sr" for="qa${q.i}">${tr('답', 'Answer')}</label><textarea id="qa${q.i}" data-q="${q.i}" rows="1" placeholder="${tr('답을 적거나 위에서 고르십시오 (⌘Enter 로 보내기)', 'Type an answer or pick above (⌘Enter sends)')}">${esc(S.drafts[q.i] || '')}</textarea>
+          <button class="btn" type="button" data-act="qsend" data-q="${q.i}">${tr('보내기', 'Send')}</button></div></div>`;
+    }).join('') : `<div class="card bempty">${tr('기다리는 질문이 없습니다.', 'No questions are waiting.')}</div>`;
+  }
+  put('#b-n', qs.length ? String(qs.length) : '');
+  boardBar(t);
+  const b = t.board;
+  put('#b-at', b ? tr(`.hivemux/board.md · ${when(b.at)} 고침`, `.hivemux/board.md · changed ${when(b.at)}`) : '');
+  put('#b-board', b && b.text.trim() ? `<div class="bboard">${boardCards(b.text)}</div>`
+    : `<div class="card bempty">${tr('리드가 아직 판을 쓰지 않았습니다. 리드가 새로 시작하면 .hivemux/board.md 에 판을 씁니다.', 'The lead has not written its board yet. After its next fresh start it keeps one in .hivemux/board.md.')}</div>`);
+  put('#b-roles', flowOf(t).map(r => {
+    const n = r.notes, k = kOf(r), old = n && Date.now() / 1000 - n.at > 3 * 3600;
+    return `<div class="card${old && k !== 'run' ? ' stale' : ''}"><div class="rh"><span class="dot ${k}"></span><b>${esc(r.name)}</b>${r.lead ? `<span class="chip lead">${tr('리드', 'Lead')}</span>` : ''}${stateTag(r)}
+      ${n ? `<time title="${tr('노트를 고친 시각', 'Notes changed')}">${when(n.at)}</time>` : ''}</div>
+      ${n ? `<div class="lbl">${tr('지금 상태', 'Now')}</div><div class="md">${mdLite(n.now) || '—'}</div><div class="lbl">${tr('바로 이어 할 일', 'Next')}</div><div class="md">${mdLite(n.next) || '—'}</div>`
+        : `<p class="muted small">${tr('노트가 아직 없습니다.', 'No notes yet.')}</p>`}</div>`;
+  }).join(''));
+}
+// the board's "## " sections as cards. The lead writes the headings in English (bin/hivemux-team build_prompt) and
+// the page shows them in the screen's language; "For the user" stands out
+// 판의 "## " 절을 카드로. 리드는 제목을 영어로 쓰고 (bin/hivemux-team build_prompt) 화면은 화면 언어로 보인다. 사용자에게 절은 눈에 띄게
+const BOARD_HEADS = { 'now': ['지금', 'Now'], 'progress': ['진행 상황', 'Progress'], 'next': ['할 일', 'Next'], 'for the user': ['사용자에게', 'For the user'],
+  'decisions': ['결정 기록', 'Decisions'], 'good to know': ['알아야 할 것', 'Good to know'] };
+const boardHead = h => { const k = BOARD_HEADS[h.toLowerCase()]; return k ? tr(...k) : h; };
+function boardCards(text) {
+  const parts = []; let cur = null;
+  for (const l of text.split('\n')) {
+    const h = l.match(/^##\s+(.*)/);
+    if (h) { cur = { h: h[1].trim(), b: [] }; parts.push(cur); }
+    else if (!/^#\s/.test(l)) { if (!cur) { cur = { h: '', b: [] }; parts.push(cur); } cur.b.push(l); }
+  }
+  return parts.filter(p => p.h || p.b.join('').trim()).map(p => `<div class="card${/사용자에게|for the user/i.test(p.h) ? ' me' : ''}">${p.h ? `<h3>${esc(boardHead(p.h))}</h3>` : ''}<div class="md">${mdLite(p.b.join('\n'))}</div></div>`).join('');
+}
+function boardBar(t) {
+  const qs = (t && t.questions) || [], ready = qs.filter(q => (S.drafts[q.i] || '').trim()), who = [...new Set(ready.map(q => (qRole(t, q) || {}).name || '?'))];
+  const info = $('#b-info'), all = $('#b-all');
+  if (!info) return;
+  info.textContent = ready.length ? tr(`답 ${ready.length}개 → ${who.length}개 역할에 한 통씩 (${who.join(', ')}). 역할마다 한 번만 깨어납니다.`, `${ready.length} answers → one message to each of ${who.length} roles (${who.join(', ')}); each wakes once.`)
+    : tr('적은 답이 없습니다. 답을 여러 개 적고 모두 보내기를 누르면 역할마다 한 통으로 묶어 보냅니다.', 'No answers yet. Write several and Send all bundles them, one message per role.');
+  all.disabled = !ready.length;
+  $('#b-bar').hidden = !qs.length;
+}
+async function sendAnswers(ids) {
+  const answers = ids.map(i => ({ index: i, text: (S.drafts[i] || '').trim() })).filter(a => a.text);
+  if (!answers.length) return toast(tr('답을 적으십시오', 'Please write an answer.'));
+  const r = await post('/team/question/answer', { ...P(), answers });
+  toast(r.say || (r.ok ? tr('보냈습니다', 'Sent.') : tr('보내지 못했습니다', 'Could not send.')));
+  S.bqKey = null; load();
 }
 
 // ── setup: the way the team runs, the org chart, the chosen role / 구성: 운영 방식, 조직도, 고른 역할 ─────────
@@ -1501,6 +1629,9 @@ const ACT = {
   node: b => { if (S.sel === b.dataset.id) return; S.sel = b.dataset.id; S.ptab = 'mine'; redraw(); $(`.node[data-id="${S.sel}"]`)?.focus(); },
   move: b => { const ids = flowOf(team()).map(r => r.id), i = ids.indexOf(S.sel), j = i + +b.dataset.d; if (i < 0 || j < 0 || j >= ids.length) return; [ids[i], ids[j]] = [ids[j], ids[i]]; setOrder(ids); },
   goto: b => post('/goto', S.ssh ? { pane: b.dataset.pane, ssh: S.ssh } : { pane: b.dataset.pane }),
+  qsend: b => sendAnswers([+b.dataset.q]),
+  qsendall: () => sendAnswers((team().questions || []).map(q => q.i)),
+  qpick: b => { const ta = $('#qa' + b.dataset.q); const rest = ta.value.replace(/^[A-F](\s|$)/, '').trim(); ta.value = b.dataset.v + (rest ? ' ' + rest : ''); S.drafts[b.dataset.q] = ta.value; boardBar(team()); ta.focus(); },
   qdone: async b => { b.disabled = true; const r = await post('/team/question/done', { ...P(), index: +b.dataset.i }); if (!r.ok) toast(r.say || tr('표시하지 못했습니다', 'Could not mark it.')); S.sig = ''; load(); },
   trust: async () => { const r = await post('/team/trust', P()); toast(r.say); S.sig = ''; setTimeout(load, 1500); },
   dietnow: async b => { b.disabled = true; const x = await post('/team/diet', { ...P(), id: b.dataset.id }); toast(x.say); load(); },

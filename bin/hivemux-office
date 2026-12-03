@@ -1086,6 +1086,8 @@ def team_post(action, req):
         ok, msg = team_call(teams.assist_role, project, req.get("role") or {})
     elif action == "question/done":
         ok, msg = team_call(teams.question_done, project, int(req.get("index", -1)))
+    elif action == "question/answer":
+        ok, msg = team_call(teams.question_answer, project, [a for a in (req.get("answers") or []) if isinstance(a, dict)][:40])
     elif action == "save":
         ok, msg = team_call(teams.save, str(req.get("id", "")), project)
     else:

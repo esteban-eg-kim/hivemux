@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+- What only Claude reads is in English whatever the screen's language: a role's prompt, the diet's requests, the
+  fresh start, what the team page types into a role. Notes, reference notes and messages between roles are terse
+  English. What a person reads (answers, questions, the board, the Now and Next of notes) is in the user's
+  language: hivemux's setting, else the system's locale (so a Japanese user gets Japanese though the screen is
+  English), else the language the user writes in. Korean took more tokens than English for the same meaning, and
+  these texts are read again on every request.
+- Teams: a Board tab on the team page. The open questions come first, each with a box for its answer: Send sends
+  one, Send all bundles what you wrote into one message per role (each role wakes once). Answers go straight to
+  the role that asked, not through the lead, and are written under their questions in `.hivemux/questions.md`.
+  Below are the lead's board (`.hivemux/board.md`, under 4,000 letters: now, progress, next, for you, decisions,
+  good to know) and each role's notes, now and next. A lead had been printing its plans and passing on every
+  teammate's result, over 10,000 messages in three days, and the questions scrolled away before they were read.
+- Teams: roles write progress and finished work in their notes instead of reporting it to the lead, and tell the
+  lead only when it has to hand them the next piece. The lead rewrites its board instead of stacking old ones (one
+  had grown to 1.4 MB) and prints one line; a role that writes questions says only how many. Notes use fixed
+  headings (Now, Next, Decisions, Key files) so the team page can read them.
+
 ## 0.1.103 — 2026-12-03
 
 - Teams: each role's prompt carries rules that save tokens. Every tool call and every message received reads the

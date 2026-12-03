@@ -2076,8 +2076,8 @@ async def run(argv):
                          f"The connection broke ({clip(str(e), 120)}). Connecting again on the same conversation…"), RED)
             resume[0] = st.get("sdk_sid") or sdk_session(sid)
             if st["busy"] and not st["next"]:
-                st["next"] = tr("연결이 끊겨 마지막 답을 받지 못했습니다. 하던 일이 남았으면 이어서 하고, 끝났으면 그 답을 짧게 다시 알려 주세요.",
-                                  "The connection broke before your last answer reached me. Go on if work is left; if it was done, give that answer again in short.")
+                # to Claude: English, whatever the screen's language (bin/hivemux-team ai) / Claude 에게: 화면 언어와 상관없이 영어
+                st["next"] = ("The connection broke before your last answer reached me. Go on if work is left; if it was done, give that answer again in short.")
             st["clear"] = True
             if session.app.is_running:
                 session.app.exit(result="")
@@ -2264,20 +2264,17 @@ async def run(argv):
         if os.path.isfile(last):
             # a line pointing to it, not the answer written out again: that was a long output at every fresh start
             # 답을 다시 쓰지 않고 한 줄로 알린다: 새로 시작할 때마다 긴 출력이었다
-            again = tr(f" 다이어트 직전에 사용자가 읽던 답은 {last} 에 있다. 읽거나 다시 출력하지 말고, 사용자에게 그 경로를 한 줄로 알려라.",
-                       f" The answer the user was reading right before the diet is in {last}. Do not read it or write it out again; tell the user its path in one line.")
+            again = (f" The answer the user was reading right before the diet is in {last}. Do not read it or write it out again; tell the user its path in one line.")
         notes = " ".join(([plan["start"]()] if plan.get("start") else []) + [plan["notes"]])
         try:
             os.unlink(sdk_file(sid))
         except OSError:
             pass
         resume[0], st["first"], st["ctx_first"], st["diet"] = "", False, 0, "after"
-        st["next"] = tr(f"(hivemux 다이어트 뒤 새로 시작){again} {notes} 를 읽고 하던 일을 이어서 해라. 다이어트 전에 한 일, 할 일 목록, "
-                        f"답을 기다리는 질문을 다시 쓰거나 요약해 출력하지 마라. 답을 기다리는 질문이 있으면 '답을 기다리는 질문은 {plan.get('questions') or plan['notes']} 에 있습니다' 한 줄만 알려라. "
-                        "미리 다 알아 두려 하지 말고 지금 할 한 가지에 필요한 줄만 찾아 읽어라. 이어서 할 일이 없으면 기다려라.",
-                        f"(hivemux: fresh start after a diet){again} Read {notes} and carry on with your work. Do not write out again, nor sum up, "
+        st["next"] = (f"(hivemux: fresh start after a diet){again} Read {notes} and carry on with your work. Do not write out again, nor sum up, "
                         f"what was done before the diet, lists of things to do or open questions. If questions to the user are still unanswered, tell them only, in one line, that they are in {plan.get('questions') or plan['notes']}. "
-                        "Do not catch up on everything first: find and read only the lines the next step needs. If nothing is left, wait.")
+                        "Do not catch up on everything first: find and read only the lines the next step needs. If nothing is left, wait. "
+                        + team_module().talk_line())
         tx.note("", f"{GRAY}✻ " + tr("새 대화로 시작합니다 (노트를 읽고 이어 갑니다)", "Starting a fresh conversation (it reads the notes and goes on)") + RST)
 
     def same_again():

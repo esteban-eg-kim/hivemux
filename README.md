@@ -166,6 +166,20 @@ the work out, and the roles pass what they finish down the flow.
 - **Questions for you.** Roles write what they need from you to
   `.hivemux/questions.md`; the team page shows the open ones, each with **Mark
   as answered**, and what you type into a role's window marks its questions answered.
+  The roles only say in their window how many they wrote.
+- **Language.** What only Claude reads (role prompts, diet requests, notes,
+  messages between roles) is terse English, which takes the fewest tokens. What
+  you read (answers, questions, the board) is in your language: hivemux's
+  setting, else your system's locale, else the language you write in.
+- **The Board tab.** One page for what the team is doing. At the top are the
+  open questions with a box for each answer: **Send** sends one, **Send all**
+  bundles every answer you wrote into one message per role, so each role wakes
+  once. Answers go straight to the role that asked, not through the lead, and are
+  written under their questions. Below that is the lead's board
+  (`.hivemux/board.md`, kept under 4,000 letters: now, progress, next, for you,
+  decisions, good to know), then each role's notes (now and next). Roles write
+  their progress in their notes instead of reporting it to the lead. The lead only
+  prints "Board updated" on screen, so less is printed and read again.
 - **Diets.** hivemux notes how much context each Claude carries. A role past its
   line (120K tokens, 160K for dev) brings its notes up to date when it rests,
   `/clear`s and carries on from the notes under the same name, so the others
