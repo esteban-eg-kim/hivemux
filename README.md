@@ -762,6 +762,14 @@ with its path pasted for Claude to read. Several at once, no folders, up to
   still in every window (no spinners), because every animation frame would go over the network;
   each shows `⇄ <Mac> attached · animation off` under its head.
 
+## Extensions
+
+Extensions add commands to hivemux and are installed apart from it, the way `git lfs` comes from `git-lfs`:
+`hivemux <name>` runs a `hivemux-<name>` found on your `PATH`. hivemux only hands the command over, so removing
+or breaking an extension changes nothing else, and `hivemux help` lists the ones installed. An extension gets
+`HIVEMUX_BIN`, the folder of hivemux's own commands. Extensions from the hivemux project come from the same tap
+(`brew install hivemux/tap/hivemux-<name>`).
+
 ## How it works
 
 | Layer | Job |
