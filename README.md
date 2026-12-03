@@ -35,7 +35,7 @@ when the limit resets. It runs on macOS and Linux (on Linux, `Option` is `Alt`).
   52K, and long days no longer fill up with reading. (0.1.80, [Teams](#teams))
 - **Pages as files.** Mockups and reports as one HTML file in the project,
   published only when you want them shared; opinions come back into the file.
-  (0.1.80, [Pages](#pages))
+  (0.1.80, [Docs](#docs))
 - **A lighter sidebar.** With 60 Claudes, from 35% of a core to 6%. (0.1.79)
 - **Dev servers on your phone.** `Option+W`, then `p`: the address and a QR code.
   (0.1.75)
@@ -297,9 +297,9 @@ a look of its own, at work in a glass office building in 3D:
 - A bee's name tag shows the name you gave its session (`hivemux` rename or
   Claude's `/rename`); bees with none show the project, numbered `api #1`,
   `api #2` among themselves.
-- The **Team** link at the top opens the team page (see [Teams](#teams)), and
-  **Pages** lists the HTML pages and artifacts your Claudes made (see
-  [Pages](#pages)).
+- The menu at the top, **Office · Team · Docs**, is the same on all three
+  screens. **Team** opens the team page (see [Teams](#teams)), and **Docs**
+  lists the HTML docs and artifacts your Claudes made (see [Docs](#docs)).
 - The bees of computers connected with `hivemux connect` work in the same
   building; the list groups the sessions by computer.
 - Without the Swift compiler for the window app (always so on Linux), it opens
@@ -457,13 +457,13 @@ conversation goes on under any account and Claudes on different accounts still
 message each other. `default` is the login in `~/.claude`. `hivemux account
 remove <name>` logs out and removes it.
 
-### Pages
+### Docs
 
-Right-click → **Pages…** (or the Pages link in the bee office) lists what your
+Right-click → **Docs…** (or **Docs** in the menu at the top) lists what your
 Claudes made for you to see.
 
 **HTML files**: those in the projects' `docs/` and in the roles' work folders.
-Settings → **Pages to show** → **HTML files** makes it the way: a Claude writes
+Settings → **Docs to show** → **HTML files** makes it the way: a Claude writes
 a page as one HTML file instead of publishing it, and publishes it as an
 artifact only when you want it shared (in a team, one role does: `share = true`,
 else the designer, else the lead; the others go without the Artifact tool, 13K

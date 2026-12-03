@@ -14,43 +14,59 @@
    공유 요청이나 의견 거두기 요청을 복사한다. 아티팩트: Claude 가 게시한 것 전부. bin/hivemux-artifacts 가 대화 기록에서 읽고, 어느 계정의 것인지 함께 보인다. 다른 계정의 것은 여기 남긴 사본으로 열거나, 지금 계정으로
    다시 게시해 달라는 요청을 복사한다. */
 :root {
-  --bg: #e9edf3; --panel: #ffffff; --soft: #f6f8fb; --soft2: #eef1f5; --line: #d3d9e3; --fg: #1b1f27; --fg2: #3a4252; --muted: #5a6375;
-  --run: #2f7fd6; --done: #1d9a64; --wait: #a86a00; --code-bg: #1b1f27; --code-fg: #e1e6f0; --btn: #1b1f27; --btn-fg: #ffffff;
+  /* the team page's warm paper, so moving between Team and Docs does not change the room (share/office/team.html)
+     팀 화면과 같은 따뜻한 종이. 팀과 문서를 오가도 방이 바뀌지 않게 (share/office/team.html) */
+  --bg: #f5f3ee; --panel: #ffffff; --soft: #faf8f3; --soft2: #f3efe6; --line: #e6e1d6; --line2: #f0ebe0; --edge: #d9d3c5;
+  --fg: #1b1f27; --fg2: #3a4252; --muted: #5f6675; --honey: #f2b632;
+  --run: #1f6fd1; --done: #1a7f55; --wait: #c26a00; --code-bg: #1b1f27; --code-fg: #ebe7de; --btn: #1b1f27; --btn-fg: #ffffff;
+  --focus: #1f6fd1; --shade: rgba(27,31,39,.08);
   --f-body: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
   --f-mono: ui-monospace, "SF Mono", Menlo, monospace;
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
-  --bg: #101217; --panel: #1a1d24; --soft: #20242c; --soft2: #262a33; --line: #2b303b; --fg: #e1e6f0; --fg2: #c3c9d4; --muted: #9aa3b2;
-  --run: #5aa9ff; --done: #3ecf8e; --wait: #f5a524; --code-bg: #0b0d11; --code-fg: #e1e6f0; --btn: #e1e6f0; --btn-fg: #101217; color-scheme: dark } }
+  --bg: #13120f; --panel: #1c1b17; --soft: #22211c; --soft2: #2a2822; --line: #34312a; --line2: #2b2923; --edge: #4a463d;
+  --fg: #ece8df; --fg2: #cdc7ba; --muted: #a39d90;
+  --run: #4f9cf0; --done: #3ecf8e; --wait: #f0a030; --code-bg: #0e0d0b; --code-fg: #ebe7de; --btn: #ece8df; --btn-fg: #17160f;
+  --focus: #8cc4ff; --shade: rgba(0,0,0,.35); color-scheme: dark } }
 * { box-sizing: border-box; }
 html, body { margin: 0; }
 body { background: var(--bg); color: var(--fg); font: 14px/1.5 var(--f-body); }
+html:lang(ko) body { word-break: keep-all; }
 [hidden] { display: none !important; }
 button, input { font: inherit; color: inherit; }
 button { cursor: pointer; }
-:focus-visible { outline: 2px solid var(--run); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
-.top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 16px; }
-.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; background: color-mix(in srgb, var(--panel) 85%, transparent);
-  border: 1px solid var(--line); border-radius: 12px; padding: 6px 8px; box-shadow: 0 4px 16px rgba(0,0,0,.08); }
-.brand { display: flex; align-items: center; gap: 8px; font: 600 15px var(--f-mono); padding: 0 6px; }
-.seg { display: flex; background: var(--soft2); border-radius: 9px; padding: 3px; gap: 2px; }
-.seg > * { border: 0; background: transparent; color: var(--fg2); padding: 7px 13px; border-radius: 7px; font-weight: 600; min-height: 34px;
-  text-decoration: none; display: inline-flex; align-items: center; }
-.seg > [aria-current], .seg > [aria-pressed="true"] { background: var(--panel); color: var(--fg); box-shadow: 0 1px 3px rgba(0,0,0,.14); font-weight: 700; }
+/* the frame, the same as the team page's: top bar, then the title and its tabs / 틀. 팀 화면과 같다: 위 막대, 제목과 탭 */
+.top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; padding: 12px 28px; min-height: 69px; background: var(--panel);
+  border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 20; }
+.brand { display: flex; align-items: center; gap: 8px; font: 700 16px var(--f-mono); }
+.seg { display: flex; gap: 4px; background: var(--soft2); padding: 3px; border-radius: 10px; }
+.seg > * { border: 0; border-radius: 8px; padding: 0 12px; background: none; color: var(--muted); font-size: 13px; font-weight: 700; min-height: 40px;
+  text-decoration: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; }
+.seg > [aria-pressed="true"], .seg > [aria-current] { background: var(--panel); color: var(--fg); box-shadow: 0 1px 2px var(--shade); }
+.seg.nav > * { font-size: 14px; padding: 0 14px; }
+.titlerow { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 24px; padding: 20px 28px 0; border-bottom: 1px solid var(--line);
+  max-width: 1440px; margin: 0 auto; }
+.ttl { flex: 1 1 420px; min-width: 0; padding-bottom: 12px; }
+.ttl h1 { margin: 0; font-size: 26px; font-weight: 800; letter-spacing: -.01em; line-height: 1.25; padding: 3.5px 0; }   /* as tall as the team page's name box / 팀 화면의 이름 칸만큼 */
+.ttl p { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
+.tabs { display: flex; gap: 4px; }
+.tab { font-size: 14px; font-weight: 700; padding: 0 16px; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--muted); min-height: 44px; }
+.tab[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--honey); }
+.tab:hover { color: var(--fg); }
+.tab .n { font-weight: 600; font-variant-numeric: tabular-nums; }
 
-main { padding: 8px 24px 56px; }
-.wrap { max-width: 1080px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
-h1 { margin: 0; font-size: 26px; font-weight: 800; letter-spacing: -.02em; }
-.sub { color: var(--muted); margin: 4px 0 0; max-width: 72ch; }
+main { max-width: 1440px; margin: 0 auto; padding: 22px 28px 40px; }
+.wrap { display: flex; flex-direction: column; gap: 16px; }
 .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.search { flex: 1 1 260px; min-height: 40px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); padding: 0 12px; }
+.search { flex: 1 1 260px; min-height: 40px; border: 1px solid var(--edge); border-radius: 10px; background: var(--panel); padding: 0 12px; }
 .seg.acc { flex-wrap: wrap; }
-.seg.acc button { gap: 6px; }
-.seg.acc .n { color: var(--muted); font-weight: 600; font-variant-numeric: tabular-nums; }
+.hint { margin: -4px 0 -4px; color: var(--muted); font-size: 13px; }
+.seg.acc .n { font-weight: 600; font-variant-numeric: tabular-nums; }
 
-.list { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
-.item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 16px; align-items: center; padding: 14px 18px; border-top: 1px solid var(--line); }
+.list { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 16px; align-items: center; padding: 14px 18px; border-top: 1px solid var(--line2); }
 .item:first-child { border-top: 0; }
 .title { font-weight: 700; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .meta { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--muted); font-size: 12.5px; }
@@ -60,8 +76,8 @@ h1 { margin: 0; font-size: 26px; font-weight: 800; letter-spacing: -.02em; }
 .who.other .dot { background: var(--wait); }
 .who.other { color: var(--wait); font-weight: 600; }
 .acts { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
-.btn { display: inline-flex; align-items: center; justify-content: center; min-height: 36px; padding: 0 12px; border-radius: 9px;
-  border: 1px solid var(--line); background: var(--panel); font-weight: 700; font-size: 13px; color: var(--fg); white-space: nowrap; }
+.btn { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 12px; border-radius: 10px;
+  border: 1px solid var(--edge); background: var(--panel); font-weight: 700; font-size: 13px; color: var(--fg); white-space: nowrap; }
 .btn.primary { background: var(--btn); color: var(--btn-fg); border-color: var(--btn); }
 .btn:hover { border-color: var(--muted); }
 .none { color: var(--muted); font-size: 12.5px; align-self: center; }
@@ -69,7 +85,8 @@ h1 { margin: 0; font-size: 26px; font-weight: 800; letter-spacing: -.02em; }
 #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--code-bg); color: var(--code-fg);
   padding: 10px 16px; border-radius: 10px; z-index: 20; max-width: 90vw; white-space: pre-line; }
 @media (max-width: 640px) {
-  main { padding: 8px 16px 48px; }
+  .top { padding: 10px 16px; gap: 10px; } .titlerow { padding: 16px 16px 0; } main { padding: 18px 16px 72px; }
+  .tabs { width: 100%; } .tab { flex: 1; padding: 0 8px; }
   .item { grid-template-columns: 1fr; }
   .acts { justify-content: flex-start; }
 }
@@ -77,21 +94,19 @@ h1 { margin: 0; font-size: 26px; font-weight: 800; letter-spacing: -.02em; }
 </head>
 <body>
 <header class="top">
-  <div class="bar">
-    <span class="brand"><img src="/logo.svg" alt="" width="24" height="24">hivemux</span>
-    <nav class="seg" aria-label="화면"><a href="/" data-t="사무실|Office">사무실</a><span aria-current="page" data-t="페이지|Pages">페이지</span></nav>
-  </div>
+  <span class="brand"><img src="/logo.svg" alt="" width="22" height="22">hivemux</span>
+  <nav class="seg nav" aria-label="화면"><a href="/" data-t="사무실|Office">사무실</a><a href="/team" data-t="팀|Team">팀</a><a href="/artifacts" aria-current="page" data-t="문서|Docs">문서</a></nav>
 </header>
+<div class="titlerow">
+  <div class="ttl"><h1 data-t="문서|Docs">문서</h1><p id="sub"></p></div>
+  <div class="tabs" id="kinds" role="tablist"></div>
+</div>
 <main><div class="wrap">
-  <div>
-    <h1 data-t="페이지|Pages">페이지</h1>
-    <p class="sub" id="sub"></p>
-  </div>
   <div class="tools">
-    <div class="seg" id="kinds" role="group"></div>
     <input class="search" id="q" type="search" autocomplete="off">
     <div class="seg acc" id="accs" role="group"></div>
   </div>
+  <p class="hint" id="hint"></p>
   <div class="list" id="list" aria-live="polite"><div class="empty" data-t="대화 기록을 읽는 중입니다…|Reading the transcripts…"></div></div>
 </div></main>
 <div id="toast" role="status" hidden></div>
@@ -131,9 +146,13 @@ function draw() {
   if (!D) return;
   const q = $('#q').value.trim().toLowerCase(), files = KIND === 'files';
   $('#kinds').innerHTML = [['files', tr('HTML 파일', 'HTML files'), D.pages.length], ['artifacts', tr('아티팩트', 'Artifacts'), D.items.length]]
-    .map(([k, label, n]) => `<button type="button" data-kind="${k}" aria-pressed="${k === KIND}">${esc(label)}&nbsp;<span class="n">${n}</span></button>`).join('');
+    .map(([k, label, n]) => `<button class="tab" role="tab" type="button" data-kind="${k}" aria-selected="${k === KIND}">${esc(label)}&nbsp;<span class="n">${n}</span></button>`).join('');
+  // one line under the title, as on the team page; how to share goes above the list / 제목 아래는 팀 화면처럼 한 줄. 공유하는 법은 목록 위에
   $('#sub').textContent = files
-    ? tr('프로젝트의 docs 폴더와 역할의 작업 폴더에 있는 HTML 파일입니다. 공유할 때는 요청을 복사해 그 프로젝트의 Claude 에게 붙여 넣으십시오. 공유본에 달린 의견도 같은 방법으로 거둬 파일에 정리합니다.', 'HTML files in the projects\u2019 docs folders and the roles\u2019 work folders. To share one, copy the request and paste it to a Claude of that project; opinions left on the shared copy are gathered back into the file the same way.')
+    ? tr('프로젝트의 docs 폴더와 역할의 작업 폴더에 있는 HTML 파일', 'HTML files in the projects\u2019 docs folders and the roles\u2019 work folders')
+    : tr('Claude 가 claude.ai 에 게시한 아티팩트', 'Artifacts your Claudes published on claude.ai');
+  $('#hint').textContent = files
+    ? tr('공유할 때는 요청을 복사해 그 프로젝트의 Claude 에게 붙여 넣으십시오. 공유본에 달린 의견도 같은 방법으로 거둬 파일에 정리합니다.', 'To share one, copy the request and paste it to a Claude of that project; opinions left on the shared copy are gathered back into the file the same way.')
     : tr('아티팩트는 게시한 계정으로 로그인해야 열립니다. 다른 계정의 것은 여기 남긴 사본으로 보시거나, 지금 계정으로 다시 게시해 달라는 요청을 복사해 Claude 에게 붙여 넣으십시오.', 'An artifact opens only when logged in to the account that published it. View one of another account from the copy kept here, or copy a request to publish it again under the account in use and paste it to Claude.');
   $('#q').placeholder = files ? tr('제목, 프로젝트, 경로로 찾기', 'Search by title, project or path') : tr('제목, 프로젝트, 계정으로 찾기', 'Search by title, project or account');
   $('#q').setAttribute('aria-label', $('#q').placeholder);
@@ -181,7 +200,7 @@ function drawFiles(q) {
     .map(([k, label, n]) => `<button type="button" data-proj="${esc(k)}" aria-pressed="${k === PROJ}">${esc(label)} <span class="n">${n}</span></button>`).join('');
   const rows = D.pages.filter(p => (!PROJ || p.project === PROJ) && (!q || [p.title, p.project, p.rel].some(v => String(v).toLowerCase().includes(q))));
   if (!rows.length) {
-    $('#list').innerHTML = `<div class="empty">${esc(D.pages.length ? tr('찾는 페이지가 없습니다.', 'No page matches.') : tr('아직 HTML 파일이 없습니다.', 'No HTML files yet.'))}</div>`;
+    $('#list').innerHTML = `<div class="empty">${esc(D.pages.length ? tr('찾는 문서가 없습니다.', 'No doc matches.') : tr('아직 HTML 파일이 없습니다.', 'No HTML files yet.'))}</div>`;
     return;
   }
   const btn = (p, what, label, main) => `<button class="btn${main ? ' primary' : ''}" type="button" data-page="${esc(p.path)}" data-what="${what}">${esc(label)}</button>`;

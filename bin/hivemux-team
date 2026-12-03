@@ -26,6 +26,9 @@ other by name with Claude Code's messages between sessions.
   hivemux-team trust [-s S]                   answer yes to the folder trust question in the roles waiting on it / 폴더 신뢰 질문에 예
   hivemux-team report [<date>] [-s S]         the team's day as JSON (states, hand-offs, diets, files, tokens) / 팀의 하루 (JSON)
   hivemux-team summarize [<date>] [-s S]      a small model writes the day's story to .hivemux/reports/<date>.md / 하루 이야기
+  hivemux-team watch add <name> --run CMD [--mark CMD] [--every 30m | --at HH:MM [--days weekdays]] [--until pass|never|DATE]
+                                              (a role) repeat a check; wake the role only when it fails / 확인을 되풀이, 실패할 때만 역할을 깨운다
+  hivemux-team watch list|stop <name> [-s S]  the project's watches / 프로젝트의 감시
   hivemux-team diet <role> [-s S]             put a role on a diet now (or at its next rest) / 역할을 지금 (또는 다음 쉴 때) 다이어트
   hivemux-team ctx <pane> <transcript>        (bin/hivemux-hook, during a turn) note the context size / 턴 중 컨텍스트 크기
   hivemux-team stop <pane> <transcript>       (bin/hivemux-hook, Stop) note the context size; diet a role past its line
@@ -53,6 +56,7 @@ the name the others message it by. After a reboot or an update hivemux resumes i
 """
 import json, os, re, shlex, shutil, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import hivemux_usage        # token usage index, kept after transcripts are deleted / 기록이 지워져도 남는 토큰 사용량 색인
 import hivemux_logs          # ledgers that move earlier years out (handoffs.log, states.log, files.log, honey.log)
 # 지난해를 옮기는 장부
 
@@ -641,17 +645,31 @@ def build_prompt(session, folder, team, role):
               "'## For the user' (what the user must do, and what needs approval: production deploys, database writes, sending outside), '## Decisions' (recent ones and who made them: the user or the lead), "
               "'## Good to know' (blockers and risks, [blocks] on what holds back a release, performance, cost, work put off).",
               f"Write it anew each time; do not stack past boards. Decisions and finished work that drop off go to {ref_path(folder, role['id'])}. Each role's progress is in its notes, so do not copy it, and do not list single commits.",
-              "Do not print progress at length to the user. After changing the board, write only one line: 'Board updated' and the number of open questions."] if role["lead"] else []) + [
+              "Do not print progress at length to the user. After changing the board, write only one line: 'Board updated' and the number of open questions.",
+              "About once a week, list under 'For the user' mockup folders older than 30 days whose screen is not reported built, and ask whether to delete them. Delete nothing before the user says so."] if role["lead"] else []) + [
               "", "## Saving tokens",
               "Every request reads this whole conversation again. Each tool call and each message received is a request.",
               "- What you read stays in the conversation. Search a large file and read the lines you need. When a teammate gave a summary, do not open the files behind it. Do not look through other roles' windows or the list of sessions.",
               "- Long output (tests, builds, logs) goes to a file; read the lines you need with tail or grep.",
-              "- Look at screenshots made smaller (sips -Z 1000) or cut to the part you need.",
-              "- Put shell commands together and run them at once (&&, a script). Running, checking and fixing over and over, or looking over many files, goes to a subagent; take its conclusion.",
+              f"- Screenshots to check something go to {shots_dir(folder, role)}/: only the part you need (a clip or crop), as a small JPEG (sips -Z 1000 -s format jpeg), each opened once. Write what you saw in your notes rather than opening it again; each opened image is kept in the conversation's record several times over. Delete them when the task is done (hivemux also removes ones older than {SHOTS_DAYS} days). Only images a person or a document needs (a design to choose from, a picture a doc links) go with the project's documents.",
+              "- Put shell commands together and run them at once (&&, a script). Read what you need in one call: several files or places in one command (grep -n over the files, sed -n ranges joined with &&), not a call for each. Do not read again what this conversation already holds. Running, checking and fixing over and over, or looking over many files, goes to a subagent; take its conclusion.",
               "- Start long work in the background once and take the notice when it ends. Do not check again and again with short sleep or until loops.",
               "- Start a server meant to stay up with nohup <command> > <log> 2>&1 &, not as a background shell, and write its port, pid and log in your notes. One in a background shell holds back diets and may end when Claude is restarted.",
               f"- Send teammates what you have as soon as you have it, in one message. Send no 'got it', 'thanks' or progress questions. Read another role's progress in its notes ({os.path.join(team_dir(folder), 'notes')}/<role>.md).",
-              "- Keep answers and reports short: the conclusion and the result's file path. Details go in files."]
+              "- Keep answers and reports short: the conclusion and the result's file path. Details go in files.",
+              "", "## Checks",
+              "- When the expected result fits in one line (a page answers, a field or button is there and in order, a text or number equals what was set, no console errors), a script checks it, not you. Look yourself only where judging needs seeing: a new feature against the spec the first time, whether a flow is clear, whether wording reads right, why something failed.",
+              "- Once you found and fixed a problem by looking, add that check to a script, so it is not looked at again. Reuse the project's scripts (smoke tests) first; writing a new one goes to a subagent.",
+              "- A check script prints its summary first ('pass n · fail m', or 'not yet' when the new data or deploy is not in), then only the failed lines; no screenshots. Exit 0 passed, 3 not yet, else failed. Read its first lines with head; with no failure, read no further.",
+              "- Before checking new data or a deploy, check it is in (a value it changed), so old data does not pass. In a worktree, make sure the packages match the lockfile (e.g. npm ci) before tests.",
+              f"- A check to repeat when something changes or at set times goes to hivemux, not to waiting in this conversation. With W = {WATCH}: W add <name> --run '<check script>' [--mark '<command printing the deploy hash or data version>'] [--every 30m | --at 09:00 [--days weekdays]] [--until pass|never|YYYY-MM-DD]. "
+              f"hivemux reads the mark, runs the script only when it changed, keeps the output in {work_dir(folder, role)}/checks/<name>.txt and messages you only when it fails. It goes on through diets and restarts. Set --until (pass: stop once it passes); without it the watch stops after {WATCH_DAYS} days. "
+              "Write its name in your notes; W list shows them; stop one no longer needed with W stop <name>."] + (
+              ["- Write a task's done-criteria as sentences a script can check (e.g. 'section A's body starts with the \"buy now\" box')."] if role["lead"] else []) + [
+              "", "## Mockups",
+              "- Keep a task's mockups (every option, chosen or not) in one folder for that task, with the project's design documents. Write the choice and why as text in the task's document.",
+              "- When the screen is built, the one who checks it tells the role that made the mockups in one line ('<task> screen built'): the tester if the team has one, else the role that built it after comparing it with the mockup. A role that does both checks it itself.",
+              "- On that line, the mockups' maker deletes the task's mockup folder and the links to it; the text of the decision stays."]
     return "\n".join(lines) + "\n"
 
 
@@ -660,6 +678,7 @@ def flags(session, folder, team, role):
     run = os.path.join(team_dir(folder), "run")
     os.makedirs(run, exist_ok=True)
     os.makedirs(os.path.join(team_dir(folder), "notes"), exist_ok=True)
+    shots_clean(folder, role)
     path = os.path.join(run, role["id"] + ".md")
     with open(path, "w", encoding="utf-8") as f:
         f.write(build_prompt(session, folder, team, role))
@@ -871,7 +890,7 @@ def status(session):
             "team": {"id": team.get("id", ""), "mode": team_mode(team), "notify": team.get("notify", "lead"), "pages": team["pages"], "name": label(team), "description": label(team, "description"),
                      "flow": team.get("flow") or [r["id"] for r in team["role"]], "diet": team["diet"], "roles": roles,
                      "handoffs": handoffs(folder, team),
-                     "questions": open_questions(folder), "board": board_of(folder),
+                     "questions": open_questions(folder), "board": board_of(folder), "watches": watch_brief(folder),
                      "starters": (lang() == "en" and team.get("starters_en")) or team.get("starters") or []}}
 
 
@@ -884,7 +903,7 @@ NEXT_RE = re.compile(r"^(바로|다음|next\b|what comes next)", re.I)
 
 
 def note_brief(path):
-    """{"now", "next", "at"} of a role's notes for the team page's Board tab / 판 탭에 보일 역할 노트의 지금, 다음, 고친 시각"""
+    """{"now", "next", "at"} of a role's notes for the team page's Board tab / 상황판 탭에 보일 역할 노트의 지금, 다음, 고친 시각"""
     try:
         at = int(os.path.getmtime(path))
     except OSError:
@@ -899,7 +918,7 @@ def note_brief(path):
 
 
 def board_of(folder):
-    """The lead's board for the team page: its text and when it changed / 팀 화면에 보일 리드의 판: 글과 고친 시각"""
+    """The lead's board for the team page: its text and when it changed / 팀 화면에 보일 리드의 상황판: 글과 고친 시각"""
     path = board_path(folder)
     try:
         return {"text": _read(path)[:BOARD_MAX * 3], "at": int(os.path.getmtime(path))}
@@ -1191,6 +1210,9 @@ def disband(session):
     if not os.path.isfile(os.path.join(path, "team.toml")):
         die(tr("이 프로젝트에는 팀이 없습니다", "This project has no team"))
     name = label(load(path))
+    for w in watches(folder):       # the team's watches stop with it / 팀의 감시도 함께 멈춘다
+        if w.get("on"):
+            watch_stop(folder, w["name"], "team disbanded")
     closed = 0
     for p in panes(session):
         if p["role"]:
@@ -1699,7 +1721,7 @@ BOARD_MAX = 4000
 
 
 def board_path(folder):
-    """The lead's board, shown on the team page's Board tab / 리드의 판. 팀 화면의 판 탭에 보인다"""
+    """The lead's board, shown on the team page's Board tab / 리드의 상황판. 팀 화면의 상황판 탭에 보인다"""
     return os.path.join(team_dir(folder), "board.md")
 
 
@@ -1715,6 +1737,34 @@ def ref_path(folder, rid):
 def work_dir(folder, role):
     """A role's own folder for what it keeps (a read-only role's reports) / 역할이 남길 것을 두는 자기 폴더 (읽기 전용 역할의 보고서)"""
     return os.path.join(team_dir(folder), "work", role["id"])
+
+
+SHOTS_DAYS = 3
+
+
+def shots_dir(folder, role):
+    """Where a role puts screenshots it takes only to check something; at its start those older than SHOTS_DAYS go
+    역할이 확인만 하려고 찍는 스크린샷을 두는 곳. 역할이 시작할 때 SHOTS_DAYS 일보다 오래된 것은 지운다"""
+    return os.path.join(work_dir(folder, role), "shots")
+
+
+def shots_clean(folder, role):
+    d = shots_dir(folder, role)
+    os.makedirs(d, exist_ok=True)
+    cut = time.time() - SHOTS_DAYS * 86400
+    for top, dirs, files in os.walk(d, topdown=False):
+        for n in files:
+            f = os.path.join(top, n)
+            try:
+                if not os.path.islink(f) and os.path.getmtime(f) < cut:
+                    os.remove(f)
+            except OSError:
+                pass
+        if top != d:
+            try:
+                os.rmdir(top)       # only when it became empty / 비었을 때만
+            except OSError:
+                pass
 
 
 def may_write(pane, path):
@@ -1847,6 +1897,7 @@ def diet_begin(pane, folder, role, n):
         tmux("set", "-p", "-t", pane, "@hivemux-diet", "pending")     # at the next rest / 다음 쉴 때
         return False
     tmux("set", "-pu", "-t", pane, "@hivemux-diet-wrap")
+    tmux("set", "-pu", "-t", pane, "@hivemux-diet-nudge")
     tmux("set", "-p", "-t", pane, "@hivemux-diet-before", str(n))
     if role["diet"]["how"] == "compact":
         tmux("set", "-p", "-t", pane, "@hivemux-diet", "compacting")
@@ -1857,6 +1908,45 @@ def diet_begin(pane, folder, role, n):
         type_in(pane, notes_ask(notes_path(folder, role["id"]), role["diet"]["notes"], ref_path(folder, role["id"]),
                                 os.path.join(team_dir(folder), "questions.md")))
     return True
+
+
+# A role that works on and on never rests, and diets only at rest: one turn went on for a thousand requests past its
+# line, and diets came at 250-390K for lines of 120-160K. Past its line by NUDGE_OVER while working, the next tool
+# result carries a line (bin/hivemux-hook PostToolUse): finish this step, write notes, end the turn. The diet follows
+# at that rest. Once more if it grows NUDGE_AGAIN further
+# 계속 일하는 역할은 쉬지 않고, 다이어트는 쉴 때만 한다: 한 턴이 기준을 넘은 채 요청 천 번을 이어 갔고, 기준
+# 120~160K 인 역할이 250~390K 에서 다이어트했다. 일하는 중 기준을 NUDGE_OVER 넘으면 다음 도구 결과에 한 줄이 붙는다
+# (bin/hivemux-hook PostToolUse): 이 단계만 끝내고 노트를 쓰고 턴을 끝내라. 그 쉼에 다이어트한다. NUDGE_AGAIN 만큼
+# 더 크면 한 번 더
+NUDGE_OVER = 30_000
+NUDGE_AGAIN = 60_000
+
+
+def nudge_check(pane, n):
+    """bin/hivemux-team ctx (once a minute in a turn): mark the role due for the line / 기준 한 줄을 붙일 때인지 표시"""
+    found = role_of(pane)
+    if not found:
+        return
+    folder, role = found[1], found[3]
+    if role["diet"]["how"] == "off" or tmux("show", "-pqv", "-t", pane, "@hivemux-diet").strip() not in ("", "pending"):
+        return
+    st = tmux("show", "-pqv", "-t", pane, "@hivemux-diet-nudge").strip().split()
+    if not st:
+        if n >= diet_line(folder, role) + NUDGE_OVER:
+            tmux("set", "-p", "-t", pane, "@hivemux-diet-nudge", f"due {n} 1")
+    elif st[0] == "sent" and len(st) == 3 and st[2] == "1" and n >= int(st[1]) + NUDGE_AGAIN:
+        tmux("set", "-p", "-t", pane, "@hivemux-diet-nudge", f"due {n} 2")
+
+
+def nudge_text(pane):
+    found = role_of(pane)
+    if not found:
+        return ""
+    folder, role = found[1], found[3]
+    n = int((tmux("show", "-pqv", "-t", pane, "@claude_ctx").strip() or "0"))
+    return (f"(hivemux diet) This conversation is {n // 1000}K tokens, past your {diet_line(folder, role) // 1000}K line, and every request reads all of it again. "
+            f"Finish only the step you are on and start no new one. Write in your notes ({notes_path(folder, role['id'])}) what is left and how to go on, then end your turn. "
+            "hivemux starts you fresh right after, and you go on from the notes. Let background work end or stop it first.")
 
 
 WRAP_AGAIN = 20 * 60                    # seconds before a role still on background work is asked again / 배경 일이 남은 역할에게 다시 말하기까지
@@ -1959,6 +2049,7 @@ def on_stop(pane, transcript):
             pass
         tmux("set", "-pu", "-t", pane, "@hivemux-diet")
         tmux("set", "-pu", "-t", pane, "@hivemux-diet-before")
+        tmux("set", "-pu", "-t", pane, "@hivemux-diet-nudge")
         return
     if st in ("pending", "wrap") or (not st and role["diet"]["how"] != "off" and n >= diet_line(folder, role)):
         # an answer to the user's own question, one that asks the user something, or a window the user is looking
@@ -2298,6 +2389,7 @@ def on_start(pane, sid, source):
         return
     session, folder, team, role = found
     remember_pid(folder, pane, role)
+    watch_runner(folder)        # after a restart of the Mac, the team's watches go on / Mac 을 다시 켠 뒤에도 감시가 이어진다
     # a fresh start in place of the /clear (bin/hivemux-claude-update: the cleared conversation was empty) carries on too
     # /clear 대신 새로 시작함 (bin/hivemux-claude-update: 비운 대화가 비어 있었다): 그래도 이어 간다
     if st == "clear" and source in ("clear", "startup"):
@@ -2443,6 +2535,307 @@ def kickoff(session, goal):
     print(tr(f"{label(lead)}에게 보냈습니다", f"Sent to {label(lead)}"))
 
 
+# ── watches / 감시 ──────────────────────────────────────────────────────────────────────────────────────
+# A role hands hivemux a check to repeat: now and then read a mark (a deploy hash, a data version), and when it
+# changed (or at set times) run a script; wake the role only when the script fails. The waiting and the passing
+# runs cost no tokens, and a watch outlives diets and restarts, as hivemux holds it, not the conversation.
+# One file per watch in .hivemux/watches/; one runner per project (watch-loop), gone when no watch is on.
+# The script's exit code says how it went: 0 passed, 3 not yet (the data has not come; tried again next time),
+# anything else failed. Its output goes to .hivemux/work/<role>/checks/<name>.txt, first line the summary.
+# 역할이 되풀이할 확인을 hivemux 에 맡긴다: 가끔 표시 (배포 해시, 데이터 판) 를 읽고, 바뀌었을 때 (또는 정한 시각에)
+# 스크립트를 돌린다. 스크립트가 실패할 때만 역할을 깨운다. 기다림과 통과한 실행에는 토큰이 들지 않고, hivemux 가
+# 들고 있어서 다이어트와 재시작 뒤에도 남는다. 감시마다 .hivemux/watches/ 에 파일 하나, 프로젝트마다 실행기
+# (watch-loop) 하나. 켜진 감시가 없으면 끝난다. 스크립트의 종료 코드: 0 통과, 3 아직 (데이터가 안 왔다. 다음에
+# 다시), 그 밖은 실패. 출력은 .hivemux/work/<역할>/checks/<이름>.txt, 첫 줄이 요약.
+WATCH = os.path.join(HERE, "hivemux-team") + " watch"     # how roles call it / 역할이 부르는 명령
+WATCH_DAYS = 7          # a watch with no end set stops after this / 끝을 정하지 않은 감시는 이만큼 뒤 멈춘다
+WATCH_MIN = 60          # the shortest interval, seconds / 가장 짧은 간격 (초)
+WATCH_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
+DAYS = {"daily": range(7), "weekdays": range(5), "weekends": (5, 6)}
+
+
+def watch_dir(folder):
+    return os.path.join(team_dir(folder), "watches")
+
+
+def _watch_read(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            w = json.load(f)
+        return w if isinstance(w, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _watch_write(path, w):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(w, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, path)
+
+
+def watches(folder):
+    d = watch_dir(folder)
+    out = []
+    for n in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        w = n.endswith(".json") and _watch_read(os.path.join(d, n))
+        if w and not w.get("on") and not w.get("wake") and (w.get("ended") or {}).get("at", 0) < time.time() - 30 * 86400:
+            os.remove(os.path.join(d, n))       # ended a month ago / 한 달 전에 끝났다
+        elif w:
+            out.append(w)
+    return out
+
+
+def _span(text):
+    """'90s', '30m', '2h', '1d' -> seconds / 초로"""
+    m = re.fullmatch(r"(\d+)\s*([smhd]?)", str(text).strip().lower())
+    if not m:
+        die(f"Could not read the interval: {text} (e.g. 30m, 2h)")
+    return int(m.group(1)) * {"s": 1, "": 60, "m": 60, "h": 3600, "d": 86400}[m.group(2)]
+
+
+def _next_at(w, now):
+    """The next time of an 'at' watch (HH:MM on its days) / 시각 감시의 다음 때 (정한 날의 HH:MM)"""
+    import datetime
+    hh, mm = (int(x) for x in w["at"].split(":"))
+    days = DAYS.get(w.get("days") or "daily", range(7))
+    d = datetime.datetime.fromtimestamp(now)
+    for i in range(8):
+        t = (d + datetime.timedelta(days=i)).replace(hour=hh, minute=mm, second=0, microsecond=0)
+        if t.timestamp() > now and t.weekday() in days:
+            return int(t.timestamp())
+    return int(now + 86400)
+
+
+def watch_add(pane, name, run, mark="", every="", at="", days="", until="", rid=""):
+    """A role hands a check to hivemux / 역할이 확인을 hivemux 에 맡긴다"""
+    import datetime
+    found = role_of(pane) if pane else None
+    if found:
+        session, folder, team, role = found
+    else:
+        session, folder = project(None)
+        team = load(team_dir(folder))
+        role = next((r for r in team["role"] if r["id"] == rid), None) or die("Name the role: --role <role>")
+    if not WATCH_NAME.match(name or ""):
+        die("Name it with lowercase letters, digits and - (e.g. dev-smoke)")
+    if not run.strip():
+        die("Give the command to run: --run")
+    if at and not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", at):
+        die("Give the time as HH:MM (e.g. 09:00)")
+    if days and days not in DAYS:
+        die("Days: daily, weekdays or weekends")
+    if at and every:
+        die("Either --every or --at, not both")
+    now = int(time.time())
+    if until in ("pass", "never"):
+        end = until
+    elif until:
+        try:
+            end = int(datetime.datetime.combine(datetime.date.fromisoformat(until), datetime.time(23, 59, 59)).timestamp())
+        except ValueError:
+            die("Until: pass, never or a date (YYYY-MM-DD)")
+    else:
+        end = now + WATCH_DAYS * 86400
+    w = {"name": name, "role": role["id"], "run": run.strip(), "mark": mark.strip(), "until": end,
+         "every": 0 if at else max(WATCH_MIN, _span(every or "30m")), "at": at, "days": days if at else "",
+         "cwd": worktree_of(folder, role) if role["worktree"] and os.path.isdir(worktree_of(folder, role)) else folder,
+         "on": True, "made": now, "due": now, "last_mark": None, "runs": 0, "last": None, "wake": None}
+    if at:
+        w["due"] = _next_at(w, now)
+    os.makedirs(watch_dir(folder), exist_ok=True)
+    path = os.path.join(watch_dir(folder), name + ".json")
+    old = _watch_read(path)
+    if old and old.get("on") and old.get("role") != role["id"]:
+        die(f"The watch {name} is {old.get('role')}'s. Use another name")
+    _watch_write(path, w)
+    watch_runner(folder)
+    when = f"{at} {days or 'daily'}" if at else f"every {w['every'] // 60} min"
+    print(f"watch {name} on: {when}, " + ("until it passes" if end == "pass" else "no end" if end == "never" else
+          "until " + time.strftime("%Y-%m-%d", time.localtime(end))) + f". Result: {watch_result(folder, w)}")
+
+
+def watch_result(folder, w):
+    return os.path.join(team_dir(folder), "work", w["role"], "checks", w["name"] + ".txt")
+
+
+def watch_stop(folder, name, why="stopped"):
+    path = os.path.join(watch_dir(folder), name + ".json")
+    w = _watch_read(path)
+    if not w:
+        return False
+    w["on"], w["ended"] = False, {"at": int(time.time()), "why": why}
+    _watch_write(path, w)
+    return True
+
+
+def watch_cmd(session, pane, args, rid=""):
+    """hivemux team watch add|list|stop … / 감시 명령"""
+    sub = args[0] if args else "list"
+    found = role_of(pane) if pane else None
+    folder = found[1] if found else project(session)[1]
+    if sub == "add" and len(args) >= 2:
+        o, i = {}, 2
+        while i < len(args):
+            k = args[i]
+            if k.startswith("--") and i + 1 < len(args):
+                o[k[2:]] = args[i + 1]
+                i += 2
+            else:
+                die(f"Unknown option: {k}")
+        watch_add(pane, args[1], o.get("run", ""), o.get("mark", ""), o.get("every", ""), o.get("at", ""), o.get("days", ""),
+                  o.get("until", ""), rid)
+    elif sub == "stop" and len(args) == 2:
+        if not watch_stop(folder, args[1], "stopped by " + (found[3]["id"] if found else "user")):
+            die(f"No such watch: {args[1]}")
+        print(f"watch {args[1]} stopped")
+    elif sub == "list":
+        for w in watches(folder):
+            last = w.get("last") or {}
+            print(f"{w['name']}\t{w['role']}\t{'on' if w.get('on') else 'off'}\t{last.get('line', '-')}\t{watch_result(folder, w)}")
+    else:
+        die(f"{WATCH} add <name> --run '<cmd>' [--mark '<cmd>'] [--every 30m | --at 09:00 [--days weekdays]] [--until pass|never|YYYY-MM-DD]\n"
+            f"{WATCH} list | stop <name>")
+
+
+def watch_brief(folder):
+    """The team page's list: watches on, and those ended in the last day / 팀 화면 목록: 켜진 감시와 하루 안에 끝난 것"""
+    out = []
+    for w in watches(folder):
+        ended = (w.get("ended") or {})
+        if w.get("on") or ended.get("at", 0) > time.time() - 86400:
+            last = w.get("last") or {}
+            out.append({"name": w["name"], "role": w["role"], "on": bool(w.get("on")), "every": w.get("every", 0), "at": w.get("at", ""),
+                        "days": w.get("days", ""), "until": w.get("until"), "mark": bool(w.get("mark")), "runs": w.get("runs", 0),
+                        "how": last.get("how", ""), "line": last.get("line", ""), "ran": last.get("at", 0),
+                        "checked": max(w.get("checked", 0), last.get("at", 0)), "why": ended.get("why", ""), "result": watch_result(folder, w)})
+    return out
+
+
+def watch_stop_ui(session, name):
+    """The team page's stop button / 팀 화면의 멈추기 단추"""
+    session, folder = project(session)
+    if not watch_stop(folder, name, "stopped by user"):
+        die(tr("감시가 없습니다", "No such watch"))
+    return tr(f"{name} 감시를 멈췄습니다", f"Stopped the watch {name}")
+
+
+def watch_runner(folder):
+    """Start the project's runner unless it runs / 프로젝트의 실행기가 없으면 띄운다"""
+    if not any(w.get("on") for w in watches(folder)):
+        return
+    pidf = os.path.join(watch_dir(folder), "runner.pid")
+    try:
+        pid = int(open(pidf).read().split()[0])
+        os.kill(pid, 0)
+        if "watch-loop" in subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout:
+            return
+    except (OSError, ValueError, IndexError):
+        pass
+    log = open(os.path.join(watch_dir(folder), "runner.log"), "a")
+    p = subprocess.Popen([sys.executable, os.path.realpath(__file__), "watch-loop", folder], stdin=subprocess.DEVNULL,
+                         stdout=log, stderr=log, start_new_session=True, cwd=folder, env=quiet_env())
+    with open(pidf, "w") as f:
+        f.write(str(p.pid))
+
+
+def _sh(cmd, cwd, timeout, out=None):
+    """(exit code, output) of a shell command; a long one is stopped / 셸 명령의 (종료 코드, 출력). 오래 걸리면 멈춘다"""
+    try:
+        r = subprocess.run(["/bin/sh", "-c", cmd], cwd=cwd if os.path.isdir(cwd) else None, stdin=subprocess.DEVNULL,
+                           stdout=out or subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout, start_new_session=True)
+        return r.returncode, (r.stdout.decode("utf-8", "replace") if r.stdout else "")
+    except subprocess.TimeoutExpired:
+        return 124, ""
+    except OSError as e:
+        return 127, str(e)
+
+
+def _watch_once(folder, path, now):
+    """Run one watch if it is due; returns it as it is now / 때가 된 감시를 한 번 돌린다"""
+    w = _watch_read(path)
+    if not w or not w.get("on"):
+        return w
+    if isinstance(w.get("until"), int) and now > w["until"]:
+        watch_stop(folder, w["name"], "time is up")
+        return _watch_read(path)
+    if now < w.get("due", 0):
+        return w
+    upd = {"due": _next_at(w, now) if w.get("at") else now + w["every"]}
+    mark = None
+    if w.get("mark"):
+        rc, out = _sh(w["mark"], w["cwd"], 60)
+        mark = out.strip()[-400:] if rc == 0 else None
+        if rc != 0:
+            upd["last"] = {"at": now, "how": "mark-error", "line": f"mark command failed ({rc}): {out.strip()[-160:]}"}
+        elif mark == w.get("last_mark"):
+            upd["checked"] = now
+            mark = False
+    if mark is not False and not (w.get("mark") and mark is None):
+        res = watch_result(folder, w)
+        os.makedirs(os.path.dirname(res), exist_ok=True)
+        with open(res + ".tmp", "wb") as f:
+            rc, _ = _sh(w["run"], w["cwd"], 1800, f)
+        os.replace(res + ".tmp", res)
+        try:
+            line = next((l.strip() for l in open(res, encoding="utf-8", errors="replace") if l.strip()), "")[:200]
+        except OSError:
+            line = ""
+        how = "pass" if rc == 0 else "not-yet" if rc == 3 else "fail"
+        upd["last"] = {"at": now, "how": how, "rc": rc, "line": line or f"exit {rc}"}
+        upd["runs"] = w.get("runs", 0) + 1
+        if how != "not-yet" and w.get("mark"):
+            upd["last_mark"] = mark      # a mark not yet in is tried again next time / 아직이면 다음에 다시
+        if how == "fail":
+            upd["wake"] = {"at": now, "text": ai("", f"(hivemux watch {w['name']}) failed: {line or 'exit ' + str(rc)} — "
+                                                f"details in {res} (read the first lines). Fix it, or stop the watch: {WATCH} stop {w['name']}")}
+    fresh = _watch_read(path) or w          # stopped meanwhile stays stopped / 그사이 멈췄으면 멈춘 그대로
+    fresh.update(upd)
+    if fresh.get("on") and fresh.get("until") == "pass" and (fresh.get("last") or {}).get("how") == "pass" and "runs" in upd:
+        fresh["on"], fresh["ended"] = False, {"at": now, "why": "passed"}
+    _watch_write(path, fresh)
+    return fresh
+
+
+def _watch_wake(folder, path, w):
+    """Tell the role its watch failed, when it rests with an empty prompt / 역할이 쉬고 입력창이 비었을 때 실패를 알린다"""
+    tdir = team_dir(folder)
+    for line in tmux("list-panes", "-a", "-F", "#{pane_id}\t#{@hivemux-teamdir}\t#{@hivemux-role}\t#{pane_current_command}\t#{@claude_state}\t#{@hivemux-diet}").splitlines():
+        p = line.split("\t")
+        if len(p) == 6 and p[1] == tdir and p[2] == w["role"] and not SHELLS.match(p[3]):
+            if p[4] == "run" or p[5] or not prompt_free(p[0]):
+                return          # busy or dieting: next round / 일하는 중이거나 다이어트 중: 다음 차례에
+            fresh = _watch_read(path) or w
+            if fresh.get("wake"):
+                type_in(p[0], fresh["wake"]["text"])
+                fresh["wake"], fresh["woke"] = None, int(time.time())
+                _watch_write(path, fresh)
+            return
+
+
+def watch_loop(folder):
+    """The runner: every 20 seconds, the watches that are due; ends when none is on / 실행기: 20초마다 때가 된 감시. 켜진 것이 없으면 끝"""
+    d = watch_dir(folder)
+    while True:
+        now = int(time.time())
+        on = 0
+        for n in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+            if not n.endswith(".json"):
+                continue
+            path = os.path.join(d, n)
+            try:
+                w = _watch_once(folder, path, now)
+            except Exception as e:      # one bad watch does not stop the others / 감시 하나가 잘못돼도 나머지는 돈다
+                print(time.strftime("%F %T"), n, repr(e), flush=True)
+                continue
+            if w and w.get("wake"):
+                _watch_wake(folder, path, w)
+            on += bool(w and (w.get("on") or w.get("wake")))
+        if not on:
+            return
+        time.sleep(20)
+
+
 # ── the day's report / 하루 리포트 ─────────────────────────────────────────────────────────────────────
 # Read from the team's logs: states.log and files.log (bin/hivemux-hook), handoffs.log, diet.log, the honey
 # ledger, the roles' conversations (tokens) and their branches (commits). The team page draws it (/report).
@@ -2460,25 +2853,9 @@ def _log(folder, name, start, end, parts):
     return out
 
 
-def _transcript(sid):
-    import glob
-    hits = glob.glob(os.path.join(os.path.expanduser("~/.claude/projects"), "*", sid + ".jsonl"))
-    return hits[0] if hits else None
-
-
-def _prompt_text(o):
-    """The text of a prompt the person (or a teammate, or hivemux) sent; "" for a tool result or a meta line
-    사람이 (또는 팀원이나 hivemux 가) 보낸 프롬프트의 글. 도구 결과나 메타 줄이면 """""
-    m = o.get("message") if isinstance(o, dict) else None
-    if o.get("type") != "user" or o.get("isMeta") or o.get("isSidechain") or not isinstance(m, dict):
-        return ""
-    c = m.get("content")
-    if isinstance(c, list):
-        if any(isinstance(b, dict) and b.get("type") == "tool_result" for b in c):
-            return ""
-        c = " ".join(b.get("text", "") for b in c if isinstance(b, dict) and b.get("type") == "text")
-    s = re.sub(r"\s+", " ", str(c or "")).strip()
-    # what Claude Code wraps, in words / Claude Code 가 감싼 것을 말로
+def _prompt_text(s):
+    """A prompt's text (hivemux_usage.prompt_raw) in words for the report: what Claude Code wraps is named
+    프롬프트의 글 (hivemux_usage.prompt_raw) 을 보고서에 쓸 말로. Claude Code 가 감싼 것은 이름으로"""
     m = re.match(r"<cross-session-message[^>]*from=\"([^\"]*)\"[^>]*>(.*)", s)
     if m:
         return tr(f"(팀원 메시지 · {m.group(1)}) ", f"(a teammate's message · {m.group(1)}) ") + re.sub(r"<[^>]+>", "", m.group(2)).strip()
@@ -2495,62 +2872,42 @@ def _prompt_text(o):
 
 def _tokens(sids, start, end):
     """Tokens the role's requests read and wrote that day, by which model, the part read from the cache, and its
-    costliest turns (a prompt and the requests that answered it) / 그날 역할의 요청이 읽고 쓴 토큰, 모델, 캐시에서
-    읽은 몫, 가장 많이 쓴 턴 (프롬프트 하나와 그에 답한 요청들)"""
-    import datetime
-    total, models, seen = 0, {}, set()
-    cache = {"read": 0, "input": 0}
-    turns, turn = [], None
-    for sid in sids:
-        path = _transcript(sid)
-        if not path:
-            continue
-        try:
-            f = open(path, encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        with f:
-            for line in f:
-                if '"usage"' not in line and '"type":"user"' not in line:
-                    continue
-                try:
-                    o = json.loads(line)
-                except ValueError:
-                    continue
-                said = _prompt_text(o) if '"type":"user"' in line else ""
-                if said:
-                    turn = {"prompt": said[:160], "at": o.get("timestamp", ""), "tokens": 0, "requests": 0}
-                    turns.append(turn)
-                    continue
-                m = o.get("message") if isinstance(o, dict) else None
-                if not isinstance(m, dict) or m.get("role") != "assistant" or not isinstance(m.get("usage"), dict):
-                    continue
-                if m.get("id") in seen:
-                    continue
-                try:
-                    at = datetime.datetime.fromisoformat(str(o.get("timestamp", "")).replace("Z", "+00:00")).timestamp()
-                except ValueError:
-                    continue
-                if not start <= at < end:
-                    continue
-                seen.add(m.get("id"))
-                u = m["usage"]
-                n = sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens"))
-                total += n
-                key = re.sub(r"^claude-|-\d.*$", "", str(m.get("model", "")))
-                models[key] = models.get(key, 0) + n
-                cache["read"] += int(u.get("cache_read_input_tokens") or 0)
-                cache["input"] += sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
-                if turn is not None:
-                    turn["tokens"] += n
-                    turn["requests"] += 1
-    for x in turns:
-        try:
-            x["at"] = int(datetime.datetime.fromisoformat(str(x["at"]).replace("Z", "+00:00")).timestamp())
-        except ValueError:
-            x["at"] = 0
-    top = sorted((x for x in turns if x["tokens"]), key=lambda x: -x["tokens"])[:5]
+    costliest turns (a prompt and the requests that answered it), from the usage index (bin/hivemux_usage.py)
+    그날 역할의 요청이 읽고 쓴 토큰, 모델, 캐시에서 읽은 몫, 가장 많이 쓴 턴 (프롬프트 하나와 그에 답한 요청들).
+    사용량 색인 (bin/hivemux_usage.py) 에서 센다"""
+    total, models, cache, top = hivemux_usage.day(sids, start, end)
+    for x in top:
+        x["prompt"] = _prompt_text(x["prompt"])[:160]
     return total, models, cache, top
+
+
+def _honey(session, team, start, end):
+    """Honey each role made in [start, end): the bee is "<project>/<window name>", the role's name
+    [start, end) 동안 역할마다 만든 꿀: 벌은 "<프로젝트>/<창 이름>" (역할 이름)"""
+    win, out = {}, {}
+    for r in team["role"]:
+        for n in (r.get("name"), r.get("name_en"), r["id"]):
+            if n:
+                win[f"{session}/{n}"] = r["id"]
+    ledger = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "hivemux", "honey.log")
+    try:
+        for line in hivemux_logs.lines(ledger, start):
+            p = line.split()
+            bid = " ".join(p[1:-1]) if len(p) > 2 else p[-1]   # a bee's name may have spaces / 벌 이름에 빈칸이 있을 수 있다
+            if len(p) >= 2 and p[0].isdigit() and start <= int(p[0]) < end and bid in win:
+                out[win[bid]] = out.get(win[bid], 0) + 1
+    except OSError:
+        pass
+    return out
+
+
+def honey_today(session):
+    """Today's honey of the team, for the team page's title line without building the whole report
+    팀의 오늘 꿀. 리포트 전체를 만들지 않고 팀 화면 제목 줄에"""
+    import datetime
+    session, folder = project(session)
+    start = int(datetime.datetime.combine(datetime.date.today(), datetime.time()).timestamp())
+    return sum(_honey(session, load(team_dir(folder)), start, start + 86400).values())
 
 
 def report(session, date=None):
@@ -2615,21 +2972,9 @@ def report(session, date=None):
             seen.add((rid, rel))
             roles[rid]["files"].append(rel)
             outputs.append({"role": rid, "name": names.get(rid, rid), "path": rel, "at": int(at), "new": not os.path.exists(path) or os.path.getctime(path) >= start})
-    # honey: the bee is "<project>/<window name>", the role's name / 꿀: 벌은 "<프로젝트>/<창 이름>" (역할 이름)
-    win = {}
-    for r in team["role"]:
-        for n in (r.get("name"), r.get("name_en"), r["id"]):
-            if n:
-                win[f"{session}/{n}"] = r["id"]
-    ledger = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "hivemux", "honey.log")
-    try:
-        for line in hivemux_logs.lines(ledger, start):
-            p = line.split()
-            bid = " ".join(p[1:-1]) if len(p) > 2 else p[-1]   # a bee's name may have spaces / 벌 이름에 빈칸이 있을 수 있다
-            if len(p) >= 2 and p[0].isdigit() and start <= int(p[0]) < end and bid in win:
-                roles[win[bid]]["honey"] += 1
-    except OSError:
-        pass
+    for rid, n in _honey(session, team, start, end).items():
+        if rid in roles:
+            roles[rid]["honey"] = n
     allsids = {}
     try:
         for line in open(os.path.join(team_dir(folder), "sessions.tsv")):
@@ -2775,6 +3120,9 @@ def main(argv):
         n = ctx_tokens(args[1])
         if n:
             tmux("set", "-p", "-t", args[0], "@claude_ctx", str(n))
+            nudge_check(args[0], n)
+    elif cmd == "nudge-text" and len(args) == 1:
+        print(nudge_text(args[0]))
     elif cmd == "prompted" and len(args) in (1, 2):
         on_prompt(*args)
     elif cmd == "seen" and len(args) == 1:
@@ -2797,6 +3145,10 @@ def main(argv):
         trust(session)
     elif cmd == "goal" and args:
         kickoff(session, " ".join(args))
+    elif cmd == "watch":
+        watch_cmd(session, os.environ.get("TMUX_PANE", ""), args, only or "")
+    elif cmd == "watch-loop" and len(args) == 1:
+        watch_loop(args[0])
     elif cmd == "report":
         print(json.dumps(report(session, args[0] if args else None), ensure_ascii=False))
     elif cmd == "summarize":

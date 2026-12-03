@@ -163,6 +163,16 @@ main { max-width: 1440px; margin: 0 auto; padding: 22px 28px 40px; }
 .steps li.done { background: var(--done-bg); color: var(--done-fg); }
 .steps li.wait { background: var(--wait-bg); color: var(--wait-fg); box-shadow: inset 0 0 0 2px var(--wait); }
 .steps li.off { background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
+.watches { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.watches li { padding: 10px 0; border-top: 1px solid var(--line2); display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.watches li.off { opacity: .65; }
+.watches .wh { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.watches .wh .btn { margin-left: auto; }
+.watches .wl { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.watches .wl code { color: var(--fg2); }
+.wst { font-size: 12px; font-weight: 700; border-radius: 6px; padding: 2px 8px; background: var(--soft2); color: var(--fg2); white-space: nowrap; }
+.wst.done { background: var(--done-bg); color: var(--done-fg); } .wst.alert { background: #fbe9e7; color: var(--alert); } .wst.wait { background: var(--wait-bg); color: var(--wait-fg); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .wst.alert { background: #3a1d19; } }
 .handoffs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .handoffs li { display: flex; gap: 12px; align-items: baseline; font-size: 14px; padding: 10px 0; border-top: 1px solid var(--line2); min-width: 0; }
 .handoffs time { font: 12px var(--f-mono); color: var(--muted); min-width: 52px; flex: none; }
@@ -330,7 +340,7 @@ pre.prompt { background: var(--code-bg); color: var(--code-fg); max-height: 480p
 .offer b { font-size: 15px; } .offer p { margin: 0; font-size: 13px; color: var(--fg2); line-height: 1.55; }
 .offer .btn { align-self: flex-start; }
 
-/* ── the board tab: questions to answer, the lead's board, each role's notes / 판 탭: 답할 질문, 리드의 판, 역할마다 노트 ── */
+/* ── the board tab: questions to answer, the lead's board, each role's notes / 상황판 탭: 답할 질문, 리드의 상황판, 역할마다 노트 ── */
 .bd { display: flex; flex-direction: column; gap: 24px; max-width: 1440px; }
 .bd .sec em.n { margin-left: 0; background: var(--alert); color: #fff; border-radius: 999px; padding: 0 8px; font-style: normal; font-size: 12px; }
 .bq { padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
@@ -486,7 +496,7 @@ td { padding: 8px 12px; border-bottom: 1px solid var(--line2); }
 <body>
 <header class="top">
   <span class="brand"><img src="/logo.svg" alt="" width="22" height="22">hivemux</span>
-  <nav class="seg nav" id="nav" aria-label="화면"><a href="/" data-t="사무실|Office">사무실</a><a id="toteam" href="/team" aria-current="page" data-t="팀|Team">팀</a></nav>
+  <nav class="seg nav" id="nav" aria-label="화면"><a href="/" data-t="사무실|Office">사무실</a><a id="toteam" href="/team" aria-current="page" data-t="팀|Team">팀</a><a href="/artifacts" data-t="문서|Docs">문서</a></nav>
   <label class="picker"><span data-t="프로젝트|Project">프로젝트</span><select class="project" id="project"></select></label>
   <span class="grow"></span>
   <span class="chips" id="chips" aria-live="polite"></span>
@@ -496,7 +506,7 @@ td { padding: 8px 12px; border-bottom: 1px solid var(--line2); }
   <div class="ttl" id="ttl"><h1>&nbsp;</h1><p data-t="불러오는 중…|Loading…">불러오는 중…</p></div>
   <div class="tabs" role="tablist" id="tabs" hidden>
     <button class="tab" role="tab" type="button" id="tab-progress" data-tab="progress" aria-controls="main" data-t="진행|Progress">진행</button>
-    <button class="tab" role="tab" type="button" id="tab-board" data-tab="board" aria-controls="main" data-t="판|Board">판</button>
+    <button class="tab" role="tab" type="button" id="tab-board" data-tab="board" aria-controls="main" data-t="상황판|Board">상황판</button>
     <button class="tab" role="tab" type="button" id="tab-setup" data-tab="setup" aria-controls="main" data-t="구성|Setup">구성</button>
     <button class="tab" role="tab" type="button" id="tab-report" data-tab="report" aria-controls="main" data-t="리포트|Report">리포트</button>
   </div>
@@ -660,8 +670,14 @@ async function honey() {
   if (R && R._key === KEY() && R.today) { Object.assign(HONEY, { key: KEY(), at: Date.now(), n: R.roles.reduce((a, r) => a + r.honey, 0) }); return drawTitle(); }
   Object.assign(HONEY, { key: KEY(), at: Date.now() });
   try {
-    const r = await (await fetch('/team/report?' + QS(), { cache: 'no-store' })).json();
-    if (r.ok && r.report && HONEY.key === KEY()) { HONEY.n = r.report.roles.reduce((a, x) => a + x.honey, 0); drawTitle(); }
+    // another computer's team (ssh) has no light count: its day's report / 다른 컴퓨터 팀 (ssh) 은 가벼운 셈이 없다: 그날 리포트
+    if (S.ssh) {
+      const r = await (await fetch('/team/report?' + QS(), { cache: 'no-store' })).json();
+      if (r.ok && r.report && HONEY.key === KEY()) { HONEY.n = r.report.roles.reduce((a, x) => a + x.honey, 0); drawTitle(); }
+    } else {
+      const r = await (await fetch('/team/honey?' + QS(), { cache: 'no-store' })).json();
+      if (r.ok && HONEY.key === KEY()) { HONEY.n = r.honey; drawTitle(); }
+    }
   } catch (e) { /* no report: no honey shown / 리포트 없음: 꿀을 보이지 않는다 */ }
 }
 
@@ -780,6 +796,7 @@ function live() {
   drawTop();
   if (S.tab === 'progress' && $('#p-roles')) {
     put('#p-roles', progRoles(t)); put('#p-flow', progFlow(t));
+    const wv = progWatch(t); put('#p-watch', wv); if ($('#p-watch')) $('#p-watch').hidden = !wv;
     const items = forMe(t); put('#p-inbox', inbox(t, items)); put('#p-n', items.length ? String(items.length) : '');
   }
   if (S.tab === 'setup' && $('#s-chart')) { put('#s-chart', orgChart(t)); sheetLive(); }
@@ -1012,7 +1029,7 @@ function renderProgress(m) {
   m.innerHTML = `
     <section class="col a-roles" aria-labelledby="h-roles"><h2 class="sec" id="h-roles">${tr('역할', 'Roles')}<em>${tr('순서대로', 'In order')}</em></h2><div class="stack" id="p-roles"></div></section>
     <section class="col a-main" aria-labelledby="h-goal"><h2 class="sec" id="h-goal">${lead ? tr(`리드(${esc(lead.name)})에게 목표`, `A goal for the lead (${esc(lead.name)})`) : tr('목표', 'Goal')}<em>${tr('리드가 계획해 역할에게 나눕니다', 'The lead plans it and assigns the work')}</em></h2>
-      ${goalCard(t)}<div class="card flowcard" id="p-flow" aria-live="off"></div></section>
+      ${goalCard(t)}<div class="card flowcard" id="p-flow" aria-live="off"></div><div class="card flowcard" id="p-watch" hidden></div></section>
     <aside class="col a-inbox" aria-labelledby="h-inbox"><h2 class="sec" id="h-inbox">${tr('나에게 온 것', 'For me')}<em id="p-n"></em></h2><div class="stack" id="p-inbox"></div></aside>`;
   bindGoal();
 }
@@ -1082,6 +1099,31 @@ function progFlow(t) {
     ${hand.length ? `<ol class="handoffs" aria-label="${tr('최근 업무 전달', 'Recent hand-offs')}">${hand.slice(0, 6).map(li).join('')}</ol>
       ${hand.length > 6 ? `<details class="more"><summary>${tr(`이전 업무 전달 ${hand.length - 6}건`, `${hand.length - 6} earlier hand-offs`)}</summary><ol class="handoffs">${hand.slice(6).map(li).join('')}</ol></details>` : ''}` : guide}`;
 }
+// the checks roles left to hivemux (bin/hivemux-team watch): what each watches, its last result, when it ends, a stop button
+// 역할이 hivemux 에 맡긴 확인 (bin/hivemux-team watch): 무엇을 보나, 마지막 결과, 언제 끝나나, 멈추기 단추
+const WATCH_END = { passed: ['통과해서 끝남', 'ended: passed'], 'time is up': ['기한이 지나 끝남', 'ended: time is up'], 'team disbanded': ['팀 해체로 끝남', 'ended: team disbanded'] };
+const WATCH_HOW = { pass: ['통과', 'Passed', 'done'], fail: ['실패', 'Failed', 'alert'], 'not-yet': ['아직', 'Not yet', 'wait'], 'mark-error': ['표시 오류', 'Mark error', 'alert'] };
+const DAYS_W = { daily: ['매일', 'daily'], weekdays: ['평일', 'weekdays'], weekends: ['주말', 'weekends'] };
+function progWatch(t) {
+  const ws = t.watches || [];
+  if (!ws.length) return '';
+  const span = s => s % 3600 === 0 ? tr(`${s / 3600}시간`, `${s / 3600}h`) : tr(`${Math.round(s / 60)}분`, `${Math.round(s / 60)} min`);
+  const li = w => {
+    const r = role(w.role), how = WATCH_HOW[w.how];
+    const sched = w.at ? `${tr(...(DAYS_W[w.days || 'daily'] || DAYS_W.daily))} ${w.at}` : tr(`${span(w.every)}마다`, `every ${span(w.every)}`);
+    const end = !w.on ? (w.why.startsWith('stopped') ? tr('멈춤', 'stopped') : tr(...(WATCH_END[w.why] || ['끝남', 'ended'])))
+      : w.until === 'pass' ? tr('통과하면 끝', 'ends when it passes') : w.until === 'never' ? tr('끝 없음', 'no end')
+      : tr(`${new Date(w.until * 1000).getMonth() + 1}/${new Date(w.until * 1000).getDate()}까지`, `until ${new Date(w.until * 1000).getMonth() + 1}/${new Date(w.until * 1000).getDate()}`);
+    const what = [w.mark ? tr(`바뀌면 확인 · ${sched}`, `checks on change · ${sched}`) : sched, end].join(' · ');
+    return `<li class="${w.on ? '' : 'off'}"><div class="wh"><b>${esc(w.name)}</b><span class="muted">${esc(r ? r.name : w.role)}</span>
+        ${how ? `<span class="wst ${how[2]}">${tr(how[0], how[1])}</span>` : `<span class="wst">${tr('아직 안 돌았음', 'Not run yet')}</span>`}
+        ${w.on ? `<button class="btn small" type="button" data-act="wstop" data-name="${esc(w.name)}">${tr('멈추기', 'Stop')}</button>` : ''}</div>
+      <div class="wl">${esc(what)}${w.checked ? ` · ${tr('마지막 확인', 'last checked')} ${when(w.checked)}` : ''}</div>
+      ${w.line ? `<div class="wl"><code title="${esc(w.result)}">${esc(w.line)}</code></div>` : ''}</li>`;
+  };
+  return `<div class="ch"><b>${tr('감시', 'Watches')}</b><span>${tr('역할이 맡겨 둔 되풀이 확인. 실패할 때만 역할을 깨웁니다', 'Checks roles left to repeat; a role is woken only when one fails')}</span></div>
+    <ol class="watches">${ws.map(li).join('')}</ol>`;
+}
 // what waits on you: the folder to trust, questions in .hivemux/questions.md, roles waiting, diets coming
 // 나를 기다리는 것: 신뢰할 폴더, .hivemux/questions.md 의 질문, 기다리는 역할, 다가오는 다이어트
 function forMe(t) {
@@ -1147,7 +1189,7 @@ function renderBoard(m) {
     <section aria-labelledby="h-bq"><h2 class="sec" id="h-bq">${tr('답을 기다리는 질문', 'Questions waiting for you')}<em class="n" id="b-n"></em><em>${tr('질문한 역할에게 바로 갑니다', 'Answers go straight to the role that asked')}</em></h2>
       <div class="stack" id="b-qs"></div>
       <div class="card bbar" id="b-bar"><span id="b-info"></span><button class="btn primary" type="button" data-act="qsendall" id="b-all">${tr('모두 보내기', 'Send all')}</button></div></section>
-    <section aria-labelledby="h-bb"><h2 class="sec" id="h-bb">${tr('리드의 판', "The lead's board")}<em id="b-at"></em></h2><div id="b-board"></div></section>
+    <section aria-labelledby="h-bb"><h2 class="sec" id="h-bb">${tr('리드의 상황판', "The lead's board")}<em id="b-at"></em></h2><div id="b-board"></div></section>
     <section aria-labelledby="h-br"><h2 class="sec" id="h-br">${tr('역할별 진행', 'Each role')}<em>${tr('역할 노트의 지금 상태와 바로 이어 할 일', 'From each role\'s notes: now and next')}</em></h2><div class="broles" id="b-roles"></div></section></div>`;
   S.bqKey = null;
   m.oninput = e => { const ta = e.target.closest('textarea[data-q]'); if (ta) { S.drafts[ta.dataset.q] = ta.value; boardBar(team()); } };
@@ -1173,7 +1215,7 @@ function boardLive(t) {
   const b = t.board;
   put('#b-at', b ? tr(`.hivemux/board.md · ${when(b.at)} 고침`, `.hivemux/board.md · changed ${when(b.at)}`) : '');
   put('#b-board', b && b.text.trim() ? `<div class="bboard">${boardCards(b.text)}</div>`
-    : `<div class="card bempty">${tr('리드가 아직 판을 쓰지 않았습니다. 리드가 새로 시작하면 .hivemux/board.md 에 판을 씁니다.', 'The lead has not written its board yet. After its next fresh start it keeps one in .hivemux/board.md.')}</div>`);
+    : `<div class="card bempty">${tr('리드가 아직 상황판을 쓰지 않았습니다. 리드가 새로 시작하면 .hivemux/board.md 에 상황판을 씁니다.', 'The lead has not written its board yet. After its next fresh start it keeps one in .hivemux/board.md.')}</div>`);
   put('#b-roles', flowOf(t).map(r => {
     const n = r.notes, k = kOf(r), old = n && Date.now() / 1000 - n.at > 3 * 3600;
     return `<div class="card${old && k !== 'run' ? ' stale' : ''}"><div class="rh"><span class="dot ${k}"></span><b>${esc(r.name)}</b>${r.lead ? `<span class="chip lead">${tr('리드', 'Lead')}</span>` : ''}${stateTag(r)}
@@ -1227,8 +1269,8 @@ function renderSetup(m) {
           <span>${tr(`사용량 균형의 ${(teamW(t.roles) / Math.max(1, baseW(t.roles))).toFixed(1)}배`, `Usage ${(teamW(t.roles) / Math.max(1, baseW(t.roles))).toFixed(1)}× balanced`)}</span></div>` : ''}
         <div class="moderow"><b>${tr('완료 알림', 'Done notifications')}</b>
           <div class="seg" role="group" aria-label="${tr('완료 알림', 'Done notifications')}">${[['lead', '리드만', 'Lead only'], ['all', '모든 역할', 'Every role']].map(([k, ko, en]) => `<button type="button" data-act="notify" data-v="${k}" aria-pressed="${(t.notify || 'lead') === k}" title="${tr('입력이 필요할 때는 모든 역할이 알립니다', 'Every role still tells you when it needs input')}">${tr(ko, en)}</button>`).join('')}</div></div>
-        ${t.pages ? `<div class="moderow"><b>${tr('보여 줄 페이지', 'Pages to show')}</b>
-          <div class="seg" role="group" aria-label="${tr('보여 줄 페이지', 'Pages to show')}">${[['local', 'HTML 파일', 'HTML files'], ['artifact', 'claude.ai', 'claude.ai']].map(([k, ko, en]) => `<button type="button" data-act="pages" data-v="${k}" aria-pressed="${t.pages === k}" title="${k === 'local' ? tr('공유하자고 할 때만 claude.ai 에 올립니다', 'Published on claude.ai only when you want it shared') : tr('아티팩트로 올립니다', 'Published as artifacts')}">${tr(ko, en)}</button>`).join('')}</div></div>` : ''}
+        ${t.pages ? `<div class="moderow"><b>${tr('보여 줄 문서', 'Docs to show')}</b>
+          <div class="seg" role="group" aria-label="${tr('보여 줄 문서', 'Docs to show')}">${[['local', 'HTML 파일', 'HTML files'], ['artifact', 'claude.ai', 'claude.ai']].map(([k, ko, en]) => `<button type="button" data-act="pages" data-v="${k}" aria-pressed="${t.pages === k}" title="${k === 'local' ? tr('공유하자고 할 때만 claude.ai 에 올립니다', 'Published on claude.ai only when you want it shared') : tr('아티팩트로 올립니다', 'Published as artifacts')}">${tr(ko, en)}</button>`).join('')}</div></div>` : ''}
     </section>
     <section aria-labelledby="h-org"><h2 class="sec" id="h-org">${tr('역할', 'Roles')}<em>${tr('끌어서 순서 바꾸기 · 사이드바와 리포트에 이 순서로 보입니다', 'Drag to reorder · the sidebar and the report list them so')}</em></h2>
       <div class="strip" id="s-chart">${orgChart(t)}</div>
@@ -1634,6 +1676,7 @@ const ACT = {
   qpick: b => { const ta = $('#qa' + b.dataset.q); const rest = ta.value.replace(/^[A-F](\s|$)/, '').trim(); ta.value = b.dataset.v + (rest ? ' ' + rest : ''); S.drafts[b.dataset.q] = ta.value; boardBar(team()); ta.focus(); },
   qdone: async b => { b.disabled = true; const r = await post('/team/question/done', { ...P(), index: +b.dataset.i }); if (!r.ok) toast(r.say || tr('표시하지 못했습니다', 'Could not mark it.')); S.sig = ''; load(); },
   trust: async () => { const r = await post('/team/trust', P()); toast(r.say); S.sig = ''; setTimeout(load, 1500); },
+  wstop: async b => { b.disabled = true; const x = await post('/team/watch/stop', { ...P(), name: b.dataset.name }); toast(x.say); load(); },
   dietnow: async b => { b.disabled = true; const x = await post('/team/diet', { ...P(), id: b.dataset.id }); toast(x.say); load(); },
   tup: async b => { b.disabled = true; const r = await post('/team/up', P()); toast(r.say || tr('시작했습니다', 'Started.')); S.sig = ''; load(); },
   tdown: () => ask(tr('팀을 멈추시겠습니까?', 'Stop the team?'), tr('각 역할의 Claude 를 퇴근처럼 종료합니다. 작업 중인 역할은 작업을 마친 뒤 종료되며, 대화는 보존되어 다시 시작하면 이어집니다.', 'Each role clocks out; roles at work finish first. Conversations are kept and resume when the team starts again.'),

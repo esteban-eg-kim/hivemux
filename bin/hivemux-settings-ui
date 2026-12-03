@@ -102,7 +102,7 @@ def settings():
         ("editor", tr("편집기", "Editor"), eds, next((i for i, (k, _) in enumerate(eds) if k == ed), 0)),
         # pages to show: artifacts, or files shared only when you ask (bin/hivemux-team pages_rule)
         # 보여 줄 페이지: 아티팩트, 또는 말할 때만 공유하는 파일 (bin/hivemux-team pages_rule)
-        ("pages", tr("보여 줄 페이지", "Pages to show"), [("artifact", "claude.ai"), ("local", tr("HTML 파일", "HTML files"))],
+        ("pages", tr("보여 줄 문서", "Docs to show"), [("artifact", "claude.ai"), ("local", tr("HTML 파일", "HTML files"))],
          1 if tmux("show", "-gqv", "@hivemux-pages").strip() == "local" else 0),
         # a subscription near its limit asks to go on with the fallback before a limit cuts a turn (bin/hivemux-account early)
         # 한도 가까이 간 구독은 한도가 턴을 끊기 전에 이어 갈 계정으로 갈지 묻는다 (bin/hivemux-account early)

@@ -35,6 +35,11 @@ body { background: var(--bg); color: var(--fg); font: 14px/1.45 var(--f-body); }
 .brand { display: flex; align-items: center; gap: 8px; font: 700 15px var(--f-mono); padding: 0 4px; }
 .top a { color: var(--fg2); font-weight: 600; font-size: 13px; text-decoration: none; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); }
 .top a:hover { border-color: var(--muted); }
+/* the same menu on the office, team and docs pages / 사무실, 팀, 문서 화면에 같은 메뉴 */
+.seg.nav { display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: color-mix(in srgb, var(--fg) 7%, transparent); }
+.seg.nav > * { color: var(--fg2); font-weight: 700; font-size: 13px; text-decoration: none; padding: 6px 12px; border-radius: 8px; border: 0; background: none; }
+.seg.nav > a:hover { color: var(--fg); }
+.seg.nav > [aria-current] { background: var(--panel); color: var(--fg); box-shadow: 0 1px 2px rgba(0,0,0,.14); }
 .chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 12.5px; font-weight: 600; background: color-mix(in srgb, var(--fg) 6%, transparent); white-space: nowrap; }
 .chip i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
 .chip b { font-family: var(--f-mono); }
@@ -285,6 +290,7 @@ body.flat #popcv { display: none; }
 <div id="labels"></div>
 <header class="top glass">
   <span class="brand"><img src="/logo.svg" alt="" width="22" height="22">hivemux</span>
+  <nav class="seg nav" aria-label="화면"><span aria-current="page" data-t="사무실|Office"></span><a href="/team" data-t="팀|Team"></a><a href="/artifacts" data-t="문서|Docs"></a></nav>
   <span class="chip" style="--c: var(--run)"><i></i><span data-t="일함|Working"></span> <b id="n-run">0</b></span>
   <span class="chip" style="--c: var(--wait)"><i></i><span data-t="기다림|Waiting"></span> <b id="n-wait">0</b></span>
   <span class="chip" style="--c: var(--done)"><i></i><span data-t="끝남|Done"></span> <b id="n-done">0</b></span>
@@ -294,8 +300,6 @@ body.flat #popcv { display: none; }
   <button class="tb" id="shiftbtn" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="shift-ico" d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg><span id="shift-t"></span></button>
   <button class="tb" id="listbtn" type="button" aria-expanded="false" aria-controls="drawer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01" stroke-width="3"/></svg><b id="list-n">0</b><i id="list-dot" hidden></i></button>
   <button class="gear" id="gear" type="button" aria-expanded="false" aria-controls="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg><i id="gear-dot" hidden></i></button>
-  <a href="/team" data-t="팀|Team"></a>
-  <a href="/artifacts" data-t="페이지|Pages"></a>
 </header>
 <form class="settings glass" id="settings" hidden>
   <div class="updrow" id="updrow" hidden><span id="updrow-t"></span><button type="button" id="updbtn" data-t="업데이트…|Update…"></button></div>

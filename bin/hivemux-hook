@@ -32,7 +32,8 @@
 # - 칸이 기다리는 이유 (@claude_wait "<종류>\t<도구>\t<설명>": approve 승인, plan 계획 승인, ask 질문,
 #   input 입력, error 오류. 설명은 Bash 명령의 description 이나 질문 같은 한 줄) 와 한 턴에 고친 파일
 #   (@claude_touched, 탭으로 나눈 경로) 을 기록 -> 사이드바와 벌 사무실이 보여 준다
-# Never blocks Claude: always exits 0 and prints nothing.
+# Never blocks Claude: always exits 0. It prints only for a team role: a read-only one's write decision, and a
+# line on a tool's result (a diet line, waiting in a loop).
 
 event="$1"
 input="$(cat)"
@@ -336,6 +337,28 @@ case "$event" in
       t set -p -t "$TMUX_PANE" @claude_ctx_at "$now"
       ( "$(dirname "$0")/hivemux-team" ctx "$TMUX_PANE" "$(field transcript_path)" >/dev/null 2>&1 & )
     fi
+    # a team role far past its diet line while working: the line asking it to end the turn rides on this tool's
+    # result, for the main Claude only (bin/hivemux-team nudge_check)
+    # 일하는 중 다이어트 기준을 훨씬 넘은 팀 역할: 턴을 끝내라는 한 줄을 이 도구 결과에 붙인다. 본 Claude 에게만
+    msg=""
+    nudge="$("$TMUX_BIN" show -pqv -t "$TMUX_PANE" @hivemux-diet-nudge 2>/dev/null)"
+    if [ "$event" = PostToolUse ] && [ "${nudge%% *}" = due ] && [ -z "$(field agent_id)" ]; then
+      t set -p -t "$TMUX_PANE" @hivemux-diet-nudge "sent ${nudge#due }"
+      msg="$("$(dirname "$0")/hivemux-team" nudge-text "$TMUX_PANE" 2>/dev/null)"
+    fi
+    # a team role waiting in a loop (sleep, until, while): every check reads the whole conversation again (723 such
+    # commands in one team's day). Told at most once in 10 minutes
+    # 반복하며 기다리는 팀 역할 (sleep, until, while): 확인마다 대화 전체를 다시 읽는다 (한 팀의 하루에 723번). 10분에 한 번까지만
+    if [ "$event" = PostToolUse ] && [ "$(field tool_name)" = Bash ] &&
+       [ -n "$("$TMUX_BIN" show -pqv -t "$TMUX_PANE" @hivemux-role 2>/dev/null)" ] &&
+       printf '%s' "$input" | "$JQ" -r '.tool_input.command // empty' 2>/dev/null | grep -Eq '(^|[^[:alnum:]_-])(sleep [0-9]|until |while )'; then
+      now=$(date +%s); at="$("$TMUX_BIN" show -pqv -t "$TMUX_PANE" @hivemux-poll-at 2>/dev/null)"
+      if [ $((now - ${at:-0})) -ge 600 ] 2>/dev/null; then
+        t set -p -t "$TMUX_PANE" @hivemux-poll-at "$now"
+        msg="${msg:+$msg }(hivemux) That command waited in a loop or with sleep. Each check is a request that reads this whole conversation again. Start long work once in the background and take the notice when it ends; to wait for a line in a log, use one Monitor. Do not check again and again."
+      fi
+    fi
+    [ -n "$msg" ] && "$JQ" -nc --arg m "$msg" '{hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: $m}}'
     # a team role messaging a teammate: a hand-off (bin/hivemux-team) / 팀 역할이 팀원에게 보냄: 넘김
     if [ "$event" = PostToolUse ] && [ "$(field tool_name)" = SendMessage ] &&
        [ -n "$("$TMUX_BIN" show -pqv -t "$TMUX_PANE" @hivemux-role 2>/dev/null)" ]; then

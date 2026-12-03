@@ -20,8 +20,8 @@
   hivemux-office --team-api state|report|prompt|post …   (for another computer's team page / 다른 컴퓨터의 팀 화면용)
                                open it on the team page of that project (sidebar menu "Team…")
                                그 프로젝트의 팀 화면으로 연다 (사이드바 메뉴 "팀…")
-  hivemux-office --artifacts    open it on the pages your Claudes made, HTML files and artifacts (sidebar menu "Pages…")
-                               Claude 가 만든 페이지 목록(HTML 파일, 아티팩트)으로 연다 (사이드바 메뉴 "페이지…")
+  hivemux-office --artifacts    open it on the pages your Claudes made, HTML files and artifacts (sidebar menu "Docs…")
+                               Claude 가 만든 페이지 목록(HTML 파일, 아티팩트)으로 연다 (사이드바 메뉴 "문서…")
   hivemux-office --build       build the window app now, quietly (hivemux setup runs it in the background)
                                창 앱을 지금 조용히 빌드 (hivemux setup 이 뒤에서 실행)
 
@@ -719,13 +719,28 @@ class Handler(http.server.BaseHTTPRequestHandler):
             Handler.last = time.time()
             q = query(self.path)
             return self.send(200, json.dumps(team_state(q.get("project", ""), q.get("ssh") or None), ensure_ascii=False))
+        if path == "/team/honey":           # today's honey for the title line / 제목 줄의 오늘 꿀
+            q = query(self.path)
+            ok, n = team_call(teams.honey_today, q.get("project", ""))
+            return self.send(200, json.dumps({"ok": ok, "honey": n if ok else None}))
         if path == "/team/report":
             q = query(self.path)
             if q.get("ssh"):             # that computer's team / 그 컴퓨터의 팀
                 ok, out = remote_team(q["ssh"], ["report", q.get("project", ""), q.get("date") or ""], timeout=30)
                 return self.send(200, json.dumps(out if ok else {"ok": False, "report": None, "say": out}, ensure_ascii=False))
+            # a past day hardly changes: kept 10 minutes, so going back and forth between days is quick
+            # 지난 날은 거의 바뀌지 않는다: 10분 동안 두어 날짜를 오가도 바로 뜬다
+            key, now = (q.get("project", ""), q.get("date") or ""), time.time()
+            hit = REPORTS.get(key)
+            if hit and now - hit[0] < 600:
+                return self.send(200, hit[1])
             ok, rep = team_call(teams.report, q.get("project", ""), q.get("date") or None)
-            return self.send(200, json.dumps({"ok": ok, "report": rep if ok else None, "say": "" if ok else rep}, ensure_ascii=False))
+            body = json.dumps({"ok": ok, "report": rep if ok else None, "say": "" if ok else rep}, ensure_ascii=False)
+            if ok and rep and not rep.get("today"):
+                REPORTS[key] = (now, body)
+                for k in sorted(REPORTS, key=lambda k: REPORTS[k][0])[:-20]:     # the last 20 / 마지막 20개
+                    REPORTS.pop(k, None)
+            return self.send(200, body)
         if path == "/artifacts/list":
             Handler.last = time.time()
             with ARTIFACTS_LOCK:
@@ -852,6 +867,9 @@ def take_nav():
     """A page the window should go to, once (asked in the last 10 s) / 창이 갈 페이지, 한 번만 (10초 안에 요청된 것)"""
     nav, Handler.nav = Handler.nav, None
     return nav[0] if nav and time.time() - nav[1] < 10 else None
+
+
+REPORTS = {}     # (project, date) -> (when, body): past days' reports / 지난 날의 리포트
 
 
 def team_call(fn, *a):
@@ -1076,6 +1094,8 @@ def team_post(action, req):
         ok, msg = team_call(teams.trust, project)
     elif action == "diet":
         ok, msg = team_call(teams.diet_now, project, str(req.get("id", "")))
+    elif action == "watch/stop":
+        ok, msg = team_call(teams.watch_stop_ui, project, str(req.get("name", "")))
     elif action == "assist":
         ok, msg = team_call(teams.assist, project, [m for m in (req.get("messages") or []) if isinstance(m, dict)][-12:],
                             "role" if req.get("mode") == "role" else "team")
@@ -1181,6 +1201,20 @@ def serve():
             time.sleep(5)
         os._exit(0)
     threading.Thread(target=reaper, daemon=True).start()
+
+    # copies new token usage from every transcript into the usage index (bin/hivemux_usage.py) now and every 30
+    # minutes, so the numbers stay after Claude Code deletes transcripts older than 30 days
+    # 모든 대화 기록의 새 토큰 사용량을 사용량 색인 (bin/hivemux_usage.py) 에 지금, 그리고 30분마다 옮긴다.
+    # Claude Code 가 30일 지난 기록을 지워도 숫자가 남게
+    def usage():
+        while True:
+            try:
+                subprocess.run(["nice", "-n", "10", sys.executable, "-I", os.path.join(HERE, "hivemux_usage.py"), "update-all"],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3600)
+            except (OSError, subprocess.SubprocessError):
+                pass
+            time.sleep(1800)
+    threading.Thread(target=usage, daemon=True).start()
     srv.serve_forever()
 
 
@@ -1477,7 +1511,7 @@ def main(argv):
             return
         page = "/team?project=" + urllib.parse.quote(argv[1]) + ("&ssh=" + urllib.parse.quote(ssh) if ssh else "")
         open_window(page=page)
-    elif argv[:1] == ["--artifacts"]:     # sidebar menu "Pages…" / 사이드바 메뉴 "페이지…"
+    elif argv[:1] == ["--artifacts"]:     # sidebar menu "Docs…" / 사이드바 메뉴 "문서…"
         open_window(page="/artifacts")
     elif argv[:1] == ["--client"]:
         from_tmux(argv[1] if len(argv) > 1 else "")

@@ -2,6 +2,50 @@
 
 ## Unreleased
 
+- Teams: watches. A role hands hivemux a check to repeat (`hivemux team watch add <name> --run <script> [--mark <cmd>]
+  [--every 30m | --at 09:00 --days weekdays] [--until pass|never|<date>]`): hivemux reads the mark (a deploy hash, a
+  data version) and runs the script only when it changed, or at the set times, keeps the output in the role's
+  `checks/` folder, and messages the role only when the script fails. Waiting and passing runs cost no tokens, and a
+  watch goes on through diets and restarts. Every watch ends: once it passes, on a date, or after 7 days; the team
+  page lists them with their last result and a Stop button, and disbanding the team stops them.
+- Teams: role rules for checks, from one team's trial (a check role there read 510K tokens a request on average,
+  opening pages one by one): what has a one-line expected result is checked by a script, not by Claude; a problem
+  found by looking becomes a scripted check; a check prints `pass n · fail m` first and only failed lines, read with
+  head; new data or a deploy is checked to be in before it is checked; packages match the lockfile before tests in a
+  worktree; the lead writes done-criteria a script can check.
+
+- Team report: token numbers come from a usage index (`~/.local/share/hivemux/usage.db`, SQLite). Each request's
+  usage is copied once from Claude Code's transcripts, reading only what was added since last time, so a day's
+  report opens in about 0.3 seconds and its numbers stay after Claude Code deletes transcripts older than 30 days.
+  The office copies new usage every 30 minutes while it runs (the first time takes about half a minute for
+  13 GB of transcripts). The file can be deleted any time; it is built again from the transcripts that are left.
+
+- Office, team and docs pages: one menu, **Office · Team · Docs**, the same on all three (the team page had no way
+  to the docs, the docs page none to the team). "Pages" is now "Docs" (also the sidebar's right-click menu and
+  Settings), and the team page's Korean "판" tab is "상황판". The docs page now looks like the team page: the same
+  warm colors, top bar, title row and tabs (HTML files · Artifacts), so moving between them does not shift.
+- Team page: opens at once. Its title line's honey count asked for the whole day's report (13-20 seconds on a busy
+  team, now 1-2); it now has a light count of its own. A past day's report is kept for 10 minutes, so moving
+  between days is quick.
+- Teams: a role that works on without resting now diets near its line. Diets waited for a rest, and busy roles
+  rarely rest: in one team's day a single turn went on for a thousand requests past the line, and diets came at
+  250-390K for lines of 120-160K. Once a role is 30K past its line while working, the next tool result carries a
+  line asking it to finish the step, write its notes and end the turn; the diet follows. Once more 60K later.
+- Teams: a role that waits in a loop (sleep, until, while) is told, at most once in 10 minutes, to start long work
+  once in the background and take the notice instead: every check reads the whole conversation again (723 such
+  commands in one team's day). Roles are also told to read several files or places in one command.
+- Teams: a task's mockups (chosen or not) live in one folder and are deleted when the screen is built: the tester
+  says so (or, with no tester, the role that built it after comparing), and the mockups' maker deletes the folder,
+  keeping the decision as text. About once a week the lead lists old mockup folders for the user; nothing is
+  deleted before the user says so.
+- Teams: roles take screenshots to check something as small JPEGs of only the part they need, open each once, put
+  them in `.hivemux/work/<role>/shots/` and delete them when the task is done (hivemux removes ones older than three
+  days when the role starts). Only images a person or a document needs stay with the project's documents.
+  Every opened image is kept several times over in Claude Code's record of the conversation: on one team the
+  designer's record alone was 303 MB, nearly all screenshots.
+- Team report: opens in about a second instead of 13 to 20. It read every Claude transcript the roles ever had
+  (on a busy team 781 files, 6 GB) for one day; now it skips transcripts not written that day and lines from
+  other days without decoding them. The numbers are the same.
 - What only Claude reads is in English whatever the screen's language: a role's prompt, the diet's requests, the
   fresh start, what the team page types into a role. Notes, reference notes and messages between roles are terse
   English. What a person reads (answers, questions, the board, the Now and Next of notes) is in the user's
