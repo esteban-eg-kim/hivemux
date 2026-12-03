@@ -35,7 +35,7 @@ import datetime, json, os, platform, re, shutil, subprocess, sys, time, urllib.p
 HERE = os.path.dirname(os.path.realpath(__file__))
 DATA = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "hivemux")
 TMUX = shutil.which("tmux") or "/opt/homebrew/bin/tmux"
-REPO = "esteban-eg-kim/hivemux"
+REPO = "hivemux/hivemux"
 # PostHog's project key is meant to be public (it can only send events); HIVEMUX_POSTHOG_KEY / _HOST: another (tests)
 # PostHog 프로젝트 키는 공개해도 되는 키다 (이벤트를 보내기만 한다). HIVEMUX_POSTHOG_KEY / _HOST: 다른 것 (시험용)
 POSTHOG_KEY = os.environ.get("HIVEMUX_POSTHOG_KEY", "phc_ouB55UcVtsNXRPFWuN5u4Mp3SJSV6VQkDCCagM2Ekf9Z")

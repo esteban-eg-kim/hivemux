@@ -1,14 +1,14 @@
-# Homebrew formula. Put this in a tap repository named esteban-eg-kim/homebrew-tap
-# (Formula/hivemux.rb), then:  brew install esteban-eg-kim/tap/hivemux && hivemux setup
+# Homebrew formula. Put this in a tap repository named hivemux/homebrew-tap
+# (Formula/hivemux.rb), then:  brew install hivemux/tap/hivemux && hivemux setup
 # Update url + sha256 for each release:
-#   curl -sL https://github.com/esteban-eg-kim/hivemux/archive/refs/tags/vX.Y.Z.tar.gz | shasum -a 256
+#   curl -sL https://github.com/hivemux/hivemux/archive/refs/tags/vX.Y.Z.tar.gz | shasum -a 256
 class Hivemux < Formula
   desc "See and switch between every Claude Code session from one tmux sidebar"
   homepage "https://hivemux.dev"
-  url "https://github.com/esteban-eg-kim/hivemux/archive/refs/tags/v0.1.104.tar.gz"
+  url "https://github.com/hivemux/hivemux/archive/refs/tags/v0.1.104.tar.gz"
   sha256 "246a50e450579970df7148f3d3025b583963afcdad503abc9bb65f0cd241a505"
   license "MIT"
-  head "https://github.com/esteban-eg-kim/hivemux.git", branch: "main"
+  head "https://github.com/hivemux/hivemux.git", branch: "main"
 
   depends_on "jq"
   depends_on :macos

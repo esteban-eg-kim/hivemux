@@ -504,7 +504,7 @@ This clones hivemux into `~/.local/share/hivemux/src` and runs `hivemux setup`.
 Homebrew (macOS):
 
 ```sh
-brew install esteban-eg-kim/tap/hivemux
+brew install hivemux/tap/hivemux
 hivemux setup
 ```
 
