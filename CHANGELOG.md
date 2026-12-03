@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.103 — 2026-12-03
 
 - Teams: each role's prompt carries rules that save tokens. Every tool call and every message received reads the
   whole conversation again; one team's day was 10,000 requests, most of them small steps. Long output goes to files
