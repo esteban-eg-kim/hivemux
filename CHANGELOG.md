@@ -1,5 +1,33 @@
 # Changelog
 
+## Unreleased
+
+- Teams: each role's prompt carries rules that save tokens. Every tool call and every message received reads the
+  whole conversation again; one team's day was 10,000 requests, most of them small steps. Long output goes to files
+  and is read with tail or grep, screenshots are made smaller, shell commands go together and repeated
+  run-check-fix loops go to a subagent, long work is started once and waited on, servers that stay up are started
+  with `nohup` rather than as background shells, teammates get one message with
+  what there is and no "got it" or progress questions (they read each other's notes), and reports stay short.
+- Diets: a fresh start no longer writes out again what came before (the last answer, open questions, what was
+  done, lists of things to do). With many open items that was a long answer of output tokens at every fresh
+  start. They stay in a document (a team role's `.hivemux/run/<role>.start.md`, the API terminal's `.last.md` and
+  notes), and the fresh start tells you its path in one line. Same in team roles and the API terminal.
+- Teams: a role whose turns keep ending on background work (subagents, shells) now diets too. Such a turn never
+  came to rest, so the diet never started: a role with a 120K line grew to 600K. Past its line it is now asked to
+  finish or stop that work and note how to start it again (once more 20 minutes later, then no more); it diets
+  at its next rest and its fresh start runs that work again from the notes. A server meant to stay up is not
+  stopped: it is started again outside Claude (`nohup`), where it holds no diet back. **Diet now** does the same. The team
+  page shows it as "Wrapping up background work".
+- Accounts: each API key account shows whether its key can be used now (**✓ usable**, **✗ no credit**, **✗ key not
+  accepted**), in the popup and in `hivemux account list`, checked by counting tokens, which costs nothing and is
+  refused when the credit is gone. Adding a key checks its credit too: a key with none is still added, with a word
+  that it has none (it was taken as good before, and failed at the first question).
+- API terminal: the key's total under the input says "on this computer". It is what this computer's API terminals
+  spent with the key, not what was spent with it elsewhere.
+- Team page: the Setup tab no longer shakes when the page scrolls only a little. The title row goes thinner once
+  scrolled, which made the page shorter and pulled the scroll back above the line, so it grew again, over and over;
+  what it gives up now stays below it as space.
+
 ## 0.1.102 — 2026-12-02
 
 - New project: `Enter` goes into the selected folder, as it is pressed by habit, and `Tab` starts the folder you are

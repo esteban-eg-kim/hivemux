@@ -562,7 +562,7 @@ const teamW = roles => roles.reduce((a, r) => a + (r.w || 0), 0);
 const baseW = roles => roles.reduce((a, r) => a + (((PRE() || {})[r.kind] || {}).normal || { w: 0 }).w, 0);
 const DIETS = [['renew', '노트로 새로 시작', 'Fresh start from notes'], ['compact', '압축', 'Compact'], ['off', '끔', 'Off']];
 const K = n => n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + 'M' : n >= 1000 ? Math.round(n / 1000) + 'K' : String(n || 0);
-const DIETING = { pending: ['대기 시 다이어트', 'Diet when idle'], notes: ['노트 정리 중', 'Writing notes'], clear: ['새로 시작하는 중', 'Restarting'], compacting: ['압축 중', 'Compacting'], after: ['다이어트 완료', 'Diet complete'] };
+const DIETING = { pending: ['대기 시 다이어트', 'Diet when idle'], wrap: ['배경 일 마무리 중', 'Wrapping up background work'], notes: ['노트 정리 중', 'Writing notes'], clear: ['새로 시작하는 중', 'Restarting'], compacting: ['압축 중', 'Compacting'], after: ['다이어트 완료', 'Diet complete'] };
 // a role's state in the office's words / 사무실과 같은 말로 쓴 역할 상태
 const STATE = { run: ['일함', 'Working'], wait: ['기다림', 'Waiting'], shell: ['셸 기다림', 'On a shell'], done: ['끝남', 'Done'], idle: ['쉼', 'Resting'], off: ['꺼짐', 'Off'] };
 const kOf = r => r.running ? (STATE[r.state] ? r.state : 'idle') : 'off';
@@ -724,7 +724,27 @@ window.addEventListener('hashchange', () => { const h = location.hash.slice(1); 
 // the title row sticks under the bar (as tall as it is now) and goes thinner once the page has scrolled
 // 제목 줄은 막대 (지금 높이) 아래에 붙고, 페이지가 스크롤되면 얇아진다
 new ResizeObserver(() => document.documentElement.style.setProperty('--toph', $('.top').offsetHeight + 'px')).observe($('.top'));
-addEventListener('scroll', () => document.body.classList.toggle('scrolled', scrollY > 24), { passive: true });
+// What it gives up stays below it as margin, so the page is as long as before: else a page that scrolls only a
+// little got shorter, the scroll fell back under the line and the row grew again, over and over
+// 줄어든 만큼은 아래 여백으로 남겨 페이지 길이가 그대로다: 아니면 조금만 스크롤되는 페이지가 짧아져 스크롤이 선
+// 아래로 돌아가고 줄이 다시 커지기를 되풀이했다
+function setScrolled(on) {
+  const b = document.body, r = $('#titlerow');
+  if (b.classList.contains('scrolled') === on) return;
+  if (on) {
+    // the margin goes in first: measuring the thinner row lays the page out, and a page shorter even for that
+    // moment cuts the scroll back / 여백을 먼저 넣는다: 얇아진 줄을 재는 순간 페이지가 배치되는데, 그때 잠깐이라도
+    // 짧으면 스크롤이 잘린다
+    const h = r.offsetHeight;
+    r.style.marginBottom = h + 'px';
+    b.classList.add('scrolled');
+    r.style.marginBottom = Math.max(0, h - r.offsetHeight) + 'px';
+  } else {
+    b.classList.remove('scrolled');
+    r.style.marginBottom = '';
+  }
+}
+addEventListener('scroll', () => setScrolled(scrollY > (document.body.classList.contains('scrolled') ? 8 : 24)), { passive: true });
 // the parts that change while the team works: patched in place every poll / 팀이 일하는 동안 바뀌는 부분: 읽을 때마다 그 자리만 고친다
 function live() {
   const t = team(); if (!t) return;

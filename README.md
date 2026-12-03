@@ -172,12 +172,22 @@ the work out, and the roles pass what they finish down the flow.
   keep messaging it. It never clears a window you are looking at, nor an answer
   to something you asked before you have read it: it waits until you have been
   away from that window for a minute (or left it untouched for five). Past half
-  again its line it goes ahead and shows the last answer again after. An answer
-  that asks you something waits in the same way and is shown again, with the
-  role's open questions. A role keeps its notes short (8,000 letters, `notes` in
+  again its line it goes ahead. An answer that asks you something waits in the
+  same way. The last answer and the open questions are not written out again:
+  they stay in a document (`.hivemux/run/<role>.start.md`), and the fresh role
+  tells you its path in one line. A role whose turns keep ending on background work
+  (subagents, shells), which a `/clear` would lose, is asked to finish or stop
+  it and note how to start it again (once more 20 minutes later, then no more);
+  it diets at its next rest and starts that work again from the notes. A server
+  meant to stay up moves out of Claude (`nohup`) instead of stopping. A role keeps its notes short (8,000 letters, `notes` in
   `[diet]`) and starts fresh with them attached. Roles do without tools a team
   has no use for (`tools_off` in `team.toml`, for the team or a role), which
-  every request would carry. The page shows each role's context against its line
+  every request would carry. Each role's prompt also carries a few rules that
+  save tokens, since every tool call reads the whole conversation again: long
+  output goes to files, screenshots are made smaller, shell commands go
+  together and repeated loops go to a subagent, long work is waited on once,
+  servers that stay up are started with `nohup`,
+  no "got it" messages, short reports. The page shows each role's context against its line
   and has a **Diet now** button.
 - **The day's report.** The **Report** tab of the team page (or `hivemux team
   report`): time worked, hand-offs, tasks done, tokens and diets; a timeline of
@@ -363,6 +373,10 @@ to it; every Claude carries on in the same conversation.
   account…** adds an account that runs on an Anthropic API key (it asks for
   the key, checks it, and answers Claude Code's "use this key?" for you), and
   **At a usage limit, go on with** picks it (the first one added is picked).
+  The popup and `hivemux account list` show whether each key can be used now
+  (**✓ usable**, **✗ no credit**, **✗ key not accepted**), checked with a
+  request that costs nothing; a key with no credit is added too, with a word
+  that it has none. The balance itself is not shown: no API gives it.
   From the shell: `hivemux account add-key api`, `hivemux account fallback
   api`. Then the Claudes of a subscription that hits its usage limit move onto
   that key in the same conversation, and the one the limit cut off is asked
