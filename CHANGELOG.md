@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.104 — 2026-12-03
 
 - Teams: the web & app template's lead no longer keeps its own `docs/board.md` beside the team's board (one such
   file had grown to 1.4 MB); it writes who does what on the board. A read-only role may keep its check scripts in
