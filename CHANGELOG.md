@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Teams: the web & app template's lead no longer keeps its own `docs/board.md` beside the team's board (one such
+  file had grown to 1.4 MB); it writes who does what on the board. A read-only role may keep its check scripts in
+  its work folder.
+
 - Teams: watches. A role hands hivemux a check to repeat (`hivemux team watch add <name> --run <script> [--mark <cmd>]
   [--every 30m | --at 09:00 --days weekdays] [--until pass|never|<date>]`): hivemux reads the mark (a deploy hash, a
   data version) and runs the script only when it changed, or at the set times, keeps the output in the role's

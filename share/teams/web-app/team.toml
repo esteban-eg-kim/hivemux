@@ -35,7 +35,7 @@ name_en = "Planning"
 model = "opus"
 effort = "high"
 prompt = "roles/planner.md"
-owns = "docs/spec/, docs/board.md"
+owns = "docs/spec/"
 lead = true
 
 [[role]]

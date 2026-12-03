@@ -632,7 +632,7 @@ def build_prompt(session, folder, team, role):
                  "When the answer comes, write it under the question and change the heading's (waiting for an answer) to (answered), so a cleared conversation never loses a question.")
     if role["readonly"]:
         lines.append(f"You are a read-only role: do not change the project's files; hand what needs fixing to the role that owns it. "
-                     f"You may write only your notes, the questions file and, for reports, {work_dir(folder, role)}/ (and what you own).")
+                     f"You may write only your notes, the questions file and, for reports and check scripts, {work_dir(folder, role)}/ (and what you own).")
     if role["worktree"]:
         lines.append(f"You work in your own worktree {worktree_of(folder, role)}, on branch team/{role['id']}.")
     lines += ["", "## Notes",
