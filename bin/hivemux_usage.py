@@ -105,8 +105,12 @@ def update(db, path):
                 continue
             u = m["usage"]
             n = sum(int(u.get(k) or 0) for k in KINDS)
+            # the context is the last main-model step's: with an advisor the usage adds up all steps of the request
+            # 컨텍스트는 마지막 주 모델 단계의 것: 어드바이저가 있으면 usage 는 요청의 모든 단계를 더한다
+            steps = [i for i in (u.get("iterations") or []) if isinstance(i, dict) and i.get("type") == "message"]
+            c = steps[-1] if steps else u
             reqs.append((sid, m["id"], at, re.sub(r"^claude-|-\d.*$", "", str(m.get("model", ""))), n,
-                         int(u.get("cache_read_input_tokens") or 0), sum(int(u.get(k) or 0) for k in KINDS[:3]), turn))
+                         int(u.get("cache_read_input_tokens") or 0), sum(int(c.get(k) or 0) for k in KINDS[:3]), turn))
     with db:
         # the first line of a request is kept (later lines of the same request repeat it) / 요청의 첫 줄을 남긴다 (같은 요청의 뒷줄은 되풀이다)
         db.executemany("insert or ignore into requests values (?,?,?,?,?,?,?,?)", reqs)

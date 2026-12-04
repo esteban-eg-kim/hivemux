@@ -1674,6 +1674,15 @@ def ctx_tokens(transcript, first=False):
         if o.get("isSidechain") or not isinstance(m, dict) or m.get("role") != "assistant" or not isinstance(m.get("usage"), dict):
             continue
         u = m["usage"]
+        # with an advisor the usage adds up every step of the request (the main model's, the advisor's, the main
+        # model's again): the context is the last main step's. Summed, one advisor call read as 218K for a 108K
+        # conversation, nudged a role to stop for a diet that then never came, and it sat idle for hours
+        # 어드바이저가 있으면 usage 는 요청의 모든 단계 (주 모델, 어드바이저, 다시 주 모델) 를 더한다: 컨텍스트는 마지막
+        # 주 모델 단계의 것. 더한 값으로는 108K 대화가 218K 로 읽혀, 역할에게 다이어트하라고 멈추게 했는데 다이어트는
+        # 오지 않았고 역할은 몇 시간 쉬었다
+        steps = [i for i in (u.get("iterations") or []) if isinstance(i, dict) and i.get("type") == "message"]
+        if steps:
+            u = steps[-1]
         return sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens"))
     return 0
 
@@ -2085,6 +2094,14 @@ def on_stop(pane, transcript):
                              stderr=subprocess.DEVNULL, start_new_session=True)
             return
         diet_begin(pane, folder, role, n)
+    elif tmux("show", "-pqv", "-t", pane, "@hivemux-diet-nudge").strip().startswith("sent"):
+        # told to stop for a diet that is not due after all (the conversation got smaller, or was read wrong): it
+        # would wait for nobody, so it is told to go on / 다이어트하라고 멈췄는데 다이어트할 때가 아니다 (대화가 줄었거나
+        # 잘못 읽었다): 아무도 깨우지 않으니 이어 하라고 한다
+        tmux("set", "-pu", "-t", pane, "@hivemux-diet-nudge")
+        if prompt_free(pane):
+            type_in(pane, ai("", f"(hivemux diet) No fresh start is needed after all: this conversation is {n // 1000}K, under your "
+                                 f"{diet_line(folder, role) // 1000}K line. Go on with what you stopped; if nothing is left, end your turn."))
 
 
 AWAY = 60                               # seconds away from the window before a waiting diet / 기다리던 다이어트 전에 창을 떠나 있을 시간

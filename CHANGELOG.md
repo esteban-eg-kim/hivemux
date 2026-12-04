@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- Teams: a role with an advisor is no longer stopped for a diet it does not need. The context size added up every
+  step of an advisor request, so one advisor call read a 108K conversation as 218K; the role was told to stop for a
+  diet, the diet did not come (it was under its line), and the role sat idle for three and a half hours in the middle
+  of a task. The size is now the main model's last step, and a role told to stop whose diet is not due is told to go
+  on. The team report's context figures are read the same way.
+
+- hivemux moved to the hivemux organization: the code is at https://github.com/hivemux/hivemux and Homebrew installs
+  with `brew install hivemux/tap/hivemux`. A copy installed from the old tap (`esteban-eg-kim/tap`) moves to
+  `hivemux/tap` by itself on its next `hivemux update`. Old links to the repository still work.
+- Extensions: `hivemux <name>` runs a `hivemux-<name>` installed apart (from `PATH`, like git-lfs); `hivemux help`
+  lists them. The first, hivemux-swarm, is on the way.
+
 ## 0.1.104 — 2026-12-03
 
 - Teams: the web & app template's lead no longer keeps its own `docs/board.md` beside the team's board (one such
