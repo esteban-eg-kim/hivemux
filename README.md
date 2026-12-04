@@ -150,7 +150,7 @@ the work out, and the roles pass what they finish down the flow.
   Standard, Careful, Best) and hivemux sets its model, effort, advisor (a
   stronger model it asks before settling an approach) and subagent model for
   that kind of role; or set them by hand. The page's header runs the whole team
-  as Save, Balanced or Quality and shows what changes first. A role can also
+  as Economy, Balanced or Quality and shows what changes first. A role can also
   work in its own worktree (branch `team/<role>`), be read-only (it writes only
   its notes, questions and reports), own folders, and have its own prompt, with
   a preview of the final one.
@@ -623,7 +623,7 @@ the install command again (git install). Claude Code itself: right-click → Upd
 | `Option+1` … `9` | jump to that Claude (any session) |
 | `Option+0` / `prefix Space` | oldest waiting Claude, else oldest unseen finished one |
 | click a Claude / project name | jump · double click a Claude: rename. A project whose Claude windows are all closed stays listed ("no Claude") until you close it |
-| right click | menu. On a task: go to, rename, move up/down, clock this Claude out, close Claude, new Claude, new project. On a clocked-out (dimmed) Claude: clock in, go to, close Claude. On a project name: rename, Team…, close project, account for this project, clock this project out / in, new Claude, new project. On empty space: new project. Every menu ends with Open path…, Ports…, Bee office, Pages…, (on empty space: Clock everyone out / in…), Update Claude…, Update hivemux…, Switch account…, Connect to…, Sidebar width… and Settings. Choose with the mouse, `↑↓` `Enter` or the letter shown; `Esc` closes. A popup that asks starts on Cancel, so `Enter` alone never confirms |
+| right click | menu. On a task: go to, rename, move up/down, clock this Claude out, close Claude, new Claude, new project. On a clocked-out (dimmed) Claude: clock in, go to, close Claude. On a project name: rename, Team…, close project, account for this project, clock this project out / in, new Claude, new project. On empty space: new project. Every menu ends with Open path…, Ports…, Bee office, Docs…, (on empty space: Clock everyone out / in…), Update Claude…, Update hivemux…, Switch account…, Connect to…, Sidebar width… and Settings. Choose with the mouse, `↑↓` `Enter` or the letter shown; `Esc` closes. A popup that asks starts on Cancel, so `Enter` alone never confirms |
 | menu → Team… | the project's team page in the bee office window: set up, start and stop a team, send the lead a goal (see [Teams](#teams)) |
 | menu → Close Claude | asks, then closes that Claude: its pane, or its window when nothing else is in it; a project's last window keeps its shell. Not resumed again, like `/exit`; `claude --resume` still continues the conversation |
 | menu → New project | folder browser in the middle: `Enter` / `→` into the folder, `←` out, `Tab` starts the folder you are in (like `hm`), type to filter, `Ctrl+N` new folder |

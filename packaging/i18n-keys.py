@@ -3,9 +3,12 @@
 사람이 읽는 영어 문장 전부를 그 한국어와 함께, 언어 파일에 필요한 꼴로 (bin/hivemux_i18n.py).
 
 It reads tr("한국어", "English") (and tr_, say, data-t="한국어|English", en('...')) in bin/, share/office/ and
-share/claude-mod/. A value inside the text becomes {0}, {1}... in its place.
+share/claude-mod/. A value inside the text becomes {0}, {1}... in its place. Text kept in a table and handed to tr
+later counts too: a Korean string followed by its English one in a tuple, list or array, e.g. ('좁게', 'Narrow') or
+['careful', '꼼꼼히', 'Careful'].
 bin/, share/office/, share/claude-mod/ 의 tr("한국어", "English") (와 tr_, say, data-t="한국어|English", en('...'))
-를 읽는다. 문장 안의 값은 그 자리에 {0}, {1}... 이 된다.
+를 읽는다. 문장 안의 값은 그 자리에 {0}, {1}... 이 된다. 표에 적어 두었다가 나중에 tr 로 넘기는 글도 친다:
+tuple, list, 배열 안에서 한국어 문자열 바로 뒤에 그 영어가 오는 것. 예: ('좁게', 'Narrow'), ['careful', '꼼꼼히', 'Careful'].
 
     packaging/i18n-keys.py                 # JSON {English: Korean} of every text / 모든 문장
     packaging/i18n-keys.py --missing ja    # only those share/lang/ja.json has no line for / ja.json 에 없는 것만
@@ -83,15 +86,24 @@ def python_file(path, src):
                 for ko, en in got:
                     add(en, ko or "", path)
                 continue
+        # tr(ko, en) inside a wrapper, tr(*names), tr(x[1], x[2]): the text is where the table is (below)
+        # 감싸는 함수 안의 tr(ko, en), tr(*names), tr(x[1], x[2]): 글은 표가 있는 곳에서 찾는다 (아래)
+        if node.args and all(isinstance(a, (ast.Name, ast.Starred, ast.Subscript)) for a in node.args[:2]):
+            continue
         if name != "t":
             skipped.append(f"{os.path.relpath(path, ROOT)}:{node.lineno}: {ast.unparse(node)[:120]}")
-    # pairs written as tuples and handed to tr(*pair) / tuple 로 적어 tr(*pair) 로 넘기는 짝
+    # pairs kept in a table and handed to tr later: ("한국어", "English") next to each other in a tuple or list, also
+    # in f-strings, e.g. PRESETS = [(24, ("좁게", "Narrow")), ...] then tr(*names)
+    # 표에 적어 두었다가 나중에 tr 로 넘기는 짝: tuple 이나 list 안에 나란한 ("한국어", "English"). f-string 도.
+    # 예: PRESETS = [(24, ("좁게", "Narrow")), ...] 뒤에 tr(*names)
     for node in ast.walk(tree):
-        if isinstance(node, ast.Tuple):
+        if isinstance(node, (ast.Tuple, ast.List)):
             for a, b in zip(node.elts, node.elts[1:]):
-                if all(isinstance(e, ast.Constant) and isinstance(e.value, str) for e in (a, b)) \
-                        and re.search(r"[가-힣]", a.value) and not re.search(r"[가-힣]", b.value):
-                    add(b.value, a.value, path)
+                if not all(isinstance(e, (ast.Constant, ast.JoinedStr)) for e in (a, b)):
+                    continue
+                ko, en = template(a), template(b)
+                if ko is not None and en is not None and re.search(r"[가-힣]", ko) and not re.search(r"[가-힣]", en):
+                    add(en, ko, path)
 
 
 # ── shell: say "한국어" "English" ──
@@ -185,8 +197,54 @@ def js_string(s, i):
     return out, i + 1
 
 
+def js_table(s, i):
+    """The array literal at s[i] ("["), its plain items: [text or None, ...], or None when it is not one
+    s[i] ("[") 의 배열 리터럴의 항목: [글 또는 None, ...]. 배열이 아니면 None"""
+    items, i = [], i + 1
+    while True:
+        while i < len(s) and s[i] in " \t\n":
+            i += 1
+        if i >= len(s):
+            return None
+        if s[i] == "]" and items == []:
+            return items
+        if s[i] in "'\"`":
+            try:
+                a = js_string(s, i)
+            except IndexError:
+                return None
+            if not a or "\n" in a[0] and s[i] != "`":
+                return None
+            items.append(a[0]); i = a[1]
+        else:
+            m = re.match(r"[\w.$-]+", s[i:])     # a name or a number / 이름이나 수
+            if not m:
+                return None
+            items.append(None); i += m.end()
+        while i < len(s) and s[i] in " \t\n":
+            i += 1
+        if i < len(s) and s[i] == "]":
+            return items
+        if i >= len(s) or s[i] != ",":
+            return None
+        i += 1
+
+
 def js_file(path, src):
-    for m in re.finditer(r"(?<![\w.$])tr\(\s*", src):
+    # text kept in a table and handed to tr later: ['한국어', 'English'] next to each other in an array literal, as in
+    # LEVELS = [['light', '가볍게', 'Light'], ...] then tr(x[1], x[2]), or STATE = { run: ['일함', 'Working'] } then tr(...STATE[k])
+    # 표에 적어 두었다가 나중에 tr 로 넘기는 글: 배열 리터럴 안에 나란한 ['한국어', 'English']. 예: LEVELS = [['light',
+    # '가볍게', 'Light'], ...] 뒤에 tr(x[1], x[2]), STATE = { run: ['일함', 'Working'] } 뒤에 tr(...STATE[k])
+    for m in re.finditer(r"\[", src):
+        items = js_table(src, m.start())
+        for a, b in zip(items or [], (items or [])[1:]):
+            if a is not None and b is not None and re.search(r"[가-힣]", a) and not re.search(r"[가-힣]", b):
+                add(b, a, path)
+    # functions that only hand their two texts to tr, e.g. const say = (ko, en) => tr(ko, en): read their calls like tr's
+    # 두 글을 tr 에 넘기기만 하는 함수 (예: const say = (ko, en) => tr(ko, en)): 그 호출도 tr 처럼 읽는다
+    names = ["tr"] + [w.group(1) for w in re.finditer(
+        r"(?:const|let|var)\s+(\w+)\s*=\s*\((\w+),\s*(\w+)\)\s*=>\s*tr\(\s*\2\s*,\s*\3\s*\)", src) if w.group(1) != "tr"]
+    for m in re.finditer(r"(?<![\w.$])(?:%s)\(\s*" % "|".join(names), src):
         a = js_string(src, m.end())
         if not a:
             continue

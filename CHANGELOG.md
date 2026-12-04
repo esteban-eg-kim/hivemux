@@ -4,6 +4,12 @@
 
 - The sidebar's "plan" reason (a plan waiting for approval) read as a subscription plan in Japanese, Chinese,
   Spanish, French and German; it now says plan approval.
+- Japanese, Chinese, Spanish, French and German: the screen text that was still in English is translated now. This
+  covers the team page's levels, role kinds, diet steps, role states, watch results and board headings, the content
+  team's starter goals, and the bee office's wait reasons and manager speech bubbles. The key lister
+  (packaging/i18n-keys.py) now also finds text kept in tables and passed to tr later.
+- The team mode "Save" is now "Economy" in English, so translations no longer mix it up with the Save button.
+- "Pages…" in the README's menu list is "Docs…", as the menu says.
 
 ## 0.1.106 — 2026-12-04
 

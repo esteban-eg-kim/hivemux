@@ -592,7 +592,7 @@ const PRE = () => D && D.project && D.project.presets, MODES = () => D && D.proj
 const LEVELS = [['light', '가볍게', 'Light'], ['normal', '보통', 'Standard'], ['careful', '꼼꼼히', 'Careful'], ['best', '최고', 'Best']];
 const LVN = { light: 1, normal: 2, careful: 3, best: 4 };
 const KINDS = [['lead', '리드', 'Lead'], ['build', '만들기', 'Builder'], ['check', '검사', 'Reviewer'], ['research', '조사', 'Research'], ['light', '가벼운 일', 'Light work']];
-const MODE_NAMES = [['cost', '절약', 'Save'], ['balance', '균형', 'Balanced'], ['quality', '품질', 'Quality']];
+const MODE_NAMES = [['cost', '절약', 'Economy'], ['balance', '균형', 'Balanced'], ['quality', '품질', 'Quality']];
 const word = (list, k) => { const x = list.find(e => e[0] === k); return x ? tr(x[1], x[2]) : ''; };
 // usage as a multiple of a base (the kind's standard level, or the balanced team) / 사용량을 기준(종류의 보통, 균형 팀)의 배수로
 const times = (w, base) => { const x = w / Math.max(.01, base); return Math.abs(x - 1) < .05 ? tr('기준', 'base') : tr(`${x.toFixed(1)}배`, `${x.toFixed(1)}×`); };
