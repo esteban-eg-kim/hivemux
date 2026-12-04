@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The sidebar's "plan" reason (a plan waiting for approval) read as a subscription plan in Japanese, Chinese,
+  Spanish, French and German; it now says plan approval.
+
 ## 0.1.106 — 2026-12-04
 
 - Chinese (简体中文), Spanish (Español), French (Français) and German (Deutsch): hivemux's screens come in these
