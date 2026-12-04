@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.105 — 2026-12-04
+
 - Teams: a role with an advisor is no longer stopped for a diet it does not need. The context size added up every
   step of an advisor request, so one advisor call read a 108K conversation as 218K; the role was told to stop for a
   diet, the diet did not come (it was under its line), and the role sat idle for three and a half hours in the middle
