@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Chinese (简体中文), Spanish (Español), French (Français) and German (Deutsch): hivemux's screens come in these
+  too, picked like Japanese (the Mac's language by default, or Settings → Language, or `hivemux setup --lang=zh|es|fr|de`).
+  Traditional Chinese Macs get Simplified Chinese.
 - Japanese: hivemux's screens (sidebar, popups, messages, the bee office, the team page, the band under Claude) now
   come in 日本語 too. The language follows the Mac's own language by default (Settings → Language → Auto); before,
   it was English unless the shell's locale was Korean, and `hivemux setup` fixed it at install time. Picking a

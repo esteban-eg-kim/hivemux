@@ -525,7 +525,7 @@ It also downloads tmux-resurrect and tmux-continuum (or uses yours from
 `~/.tmux/plugins`) and registers eleven Claude Code hooks. Run `hivemux doctor` to
 check everything. Use `--yes` to accept defaults, `--no-keys`, `--no-ghostty`,
 `--no-remote` to skip parts, `--remote` to turn Remote Control on without asking. The screen language follows your Mac's
-language (English, 한국어 or 日本語; others show English); pick one with `--lang=en`, `--lang=ko` or `--lang=ja`,
+language (English, 한국어, 日本語, 简体中文, Español, Français or Deutsch; others show English); pick one with `--lang=<code>` (`en`, `ko`, `ja`, `zh`, `es`, `fr`, `de`),
 and change it later in the sidebar's right-click menu → Settings. Another language is one file: `share/lang/<code>.json`
 maps each English text to it (`packaging/i18n-keys.py --missing <code>` lists the texts it still lacks).
 When it is done it opens Ghostty, and on a first install the first window asks for a
@@ -628,7 +628,7 @@ the install command again (git install). Claude Code itself: right-click → Upd
 | menu → Close Claude | asks, then closes that Claude: its pane, or its window when nothing else is in it; a project's last window keeps its shell. Not resumed again, like `/exit`; `claude --resume` still continues the conversation |
 | menu → New project | folder browser in the middle: `Enter` / `→` into the folder, `←` out, `Tab` starts the folder you are in (like `hm`), type to filter, `Ctrl+N` new folder |
 | menu → Sidebar width | Narrow 24 / Medium 32 / Wide 44 or a width of your own, applied once on Enter |
-| menu → Settings | language (auto: the Mac's / English / 한국어 / 日本語), theme (Graphite: grey tiles; Prism: each project in its own colour), animation, notifications, sidebar width, width drag (live, or on release), editor for Open path, this computer's name (shown in the bee office and on remote screens); applied at once and saved |
+| menu → Settings | language (auto: the Mac's / English / 한국어 / 日本語 / 简体中文 / Español / Français / Deutsch), theme (Graphite: grey tiles; Prism: each project in its own colour), animation, notifications, sidebar width, width drag (live, or on release), editor for Open path, this computer's name (shown in the bee office and on remote screens); applied at once and saved |
 | drag a Claude / project header | reorder tasks / projects |
 | `prefix Shift+↑` / `↓` | move the current task up / down (at a project's edge, the project moves) |
 | `Option+O` / menu → Open path | open a file path or link from recent output (Enter editor from Settings, Tab default app, ^F Finder or the file manager, ^Y copy; on a screen from another computer, on that computer). Links include the address under a link's text, which a terminal shows without it: Enter opens it in the browser of the computer you look from |

@@ -47,7 +47,7 @@ usage() {
 hivemux $VERSION — see every Claude Code session in one tmux sidebar
 
 Usage:
-  hivemux setup [--yes] [--no-keys] [--no-ghostty] [--remote|--no-remote] [--lang=auto|en|ko|ja]
+  hivemux setup [--yes] [--no-keys] [--no-ghostty] [--remote|--no-remote] [--lang=auto|en|ko|ja|zh|es|fr|de]
                        install plugins and add hivemux to tmux, Ghostty and Claude Code
   hivemux terminal <ghostty|iterm|wezterm|kitty|alacritty|terminal> [--off]
                        make that terminal open every window in hivemux (--off: stop)
