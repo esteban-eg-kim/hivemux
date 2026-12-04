@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.107 — 2026-12-04
 
 - French and Japanese: the sidebar width setting's "on release" (when you let go of the mouse) was translated as a
   released version; it now says letting go.
