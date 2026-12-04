@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- French and Japanese: the sidebar width setting's "on release" (when you let go of the mouse) was translated as a
+  released version; it now says letting go.
+- German: the hivemux updates option "tell me" addressed you as "du" while the rest of the screens say "Sie"; it
+  now reads "nur Bescheid geben".
 - The sidebar's "plan" reason (a plan waiting for approval) read as a subscription plan in Japanese, Chinese,
   Spanish, French and German; it now says plan approval.
 - Japanese, Chinese, Spanish, French and German: the screen text that was still in English is translated now. This
