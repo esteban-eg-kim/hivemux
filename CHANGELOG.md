@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.106 — 2026-12-04
 
 - Chinese (简体中文), Spanish (Español), French (Français) and German (Deutsch): hivemux's screens come in these
   too, picked like Japanese (the Mac's language by default, or Settings → Language, or `hivemux setup --lang=zh|es|fr|de`).
