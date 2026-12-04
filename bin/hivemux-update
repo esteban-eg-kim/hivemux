@@ -72,7 +72,8 @@ move_tap() {
   brew tap -q "$NEW_TAP" >/dev/null 2>&1 || { log "tap $NEW_TAP failed, staying on $OLD_TAP"; return 1; }
   local r
   for r in "$(brew --cellar)"/hivemux/*/INSTALL_RECEIPT.json; do
-    [ -f "$r" ] && sed -i '' "s#\"tap\": *\"$OLD_TAP\"#\"tap\": \"$NEW_TAP\"#" "$r"
+    # -i.bak: the one form both BSD (macOS) and GNU (Linux) sed take / -i.bak: BSD (macOS) 와 GNU (Linux) sed 가 모두 받는 꼴
+    [ -f "$r" ] && sed -i.bak "s#\"tap\": *\"$OLD_TAP\"#\"tap\": \"$NEW_TAP\"#" "$r" && rm -f "$r.bak"
   done
   [ "$(tap_of)" = "$NEW_TAP" ] || return 1
   log "moved from $OLD_TAP to $NEW_TAP"
@@ -100,9 +101,12 @@ latest() {
 # 확인하고, 언제 했는지 남기고, 더 새 버전을 사이드바와 사무실이 찾는 곳에 둔다. 그 버전을 출력
 check() {
   local cur new
-  mkdir -p "$DATA"; : > "$CHECKED"
+  mkdir -p "$DATA"
   cur="$(installed)"; new="$(latest)"
+  # remembered only once it got an answer: offline (just woken) it looks again at the next tick, not in 20 hours
+  # 답을 받았을 때만 남긴다: 인터넷이 없으면 (막 깨어남) 20시간 뒤가 아니라 다음 차례에 다시 본다
   [ -n "$new" ] || return 1
+  : > "$CHECKED"
   if newer "$new" "$cur"; then
     [ "$(cat "$NEW_FILE" 2>/dev/null)" = "$new" ] || { echo "$new" > "$NEW_FILE"; log "found $new (have $cur)"; }
     echo "$new"
@@ -190,7 +194,9 @@ tick() {
   # one at a time, however many sidebars ask / 사이드바가 여럿 물어도 하나씩
   mkdir -p "$DATA"; mkdir "$lock" 2>/dev/null || { [ -n "$(find "$lock" -maxdepth 0 -mmin +30 2>/dev/null)" ] && rm -rf "$lock" && mkdir "$lock" 2>/dev/null; } || return 0
   trap "rm -rf '$lock'" EXIT          # expanded now: at exit this function's locals are gone / 지금 펼친다: 끝날 때는 지역 변수가 없다
-  if [ ! -f "$CHECKED" ] || [ $(( $(date +%s) - $(stat -f %m "$CHECKED" 2>/dev/null || stat -c %Y "$CHECKED") )) -ge $DAY ]; then
+  # find -mmin works the same on macOS and Linux; `stat -f` means another thing on Linux and broke the arithmetic
+  # find -mmin 은 macOS 와 Linux 에서 같다. `stat -f` 는 Linux 에서 다른 뜻이라 계산이 깨졌다
+  if [ ! -f "$CHECKED" ] || [ -n "$(find "$CHECKED" -mmin +$(( DAY / 60 - 1 )) 2>/dev/null)" ]; then
     new="$(check)"
   else
     new="$(cat "$NEW_FILE" 2>/dev/null)"

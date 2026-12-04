@@ -2,6 +2,160 @@
 
 ## Unreleased
 
+- Renaming a project now carries everything kept by its name: its own account and fallback, whether it is hidden
+  from the Claude app, and its Claudes clocked out by themselves (before, a renamed project ran on the account for
+  all projects, showed in the Claude app again, and a reboot resumed a Claude that was clocked out). Its place in
+  the sidebar order is kept under a lock, so a drag at the same time is not lost.
+- A `#` in a project, folder or Claude name is kept as typed. tmux read it as a format, so a folder like `C#`
+  lost its `#`, and `#(...)` in a name ran as a command.
+- Clocking out: a Claude clocked out while another was being stopped is now stopped too (before, it stayed on
+  overtime for good). Clocking in or out while a project closes no longer loses entries of the clock-out list.
+- Connecting to another Mac whose login shell is fish, csh or another non-sh shell works: every remote command
+  now runs in `/bin/sh` (before, connecting failed over and over, and ports, Ctrl+V and the office did nothing).
+- The forwarded port list on the other Mac comes back after this Mac wakes from sleep; pressing `p` on two ports
+  quickly opens both for a phone.
+- hivemux and its mod no longer drop one of two commands sent to the same Claude at the same moment (a rename
+  and a team message, say).
+- The new-year move of usage logs runs once even when the sidebars, the office and the team read them together
+  (before, a whole year could be counted twice).
+- If tmux cannot start, other Ghostty windows no longer wait on it until that window is closed. A Claude Code
+  update watcher that died while starting no longer stops later restarts. Update checks made while offline are
+  tried again soon instead of a day later, and moving off the old Homebrew tap works on Linux.
+- Connecting to another Mac: two connect windows to the same Mac no longer forward every port twice and delete
+  each other's list; the second waits and takes over when the first closes. A Mac without IPv6 on loopback no
+  longer sees every port as taken. A dev server run from a folder with "hivemux" in its name (like hivemux.dev)
+  is no longer left out of the port list. Over Tailscale SSH or another ssh server, Ctrl+V and the office from
+  the other Mac work again (their waiters were ended as leftovers). A hivemux installed with `HIVEMUX_DIR` or
+  `XDG_DATA_HOME` there is found, and PATH no longer gets the same folders added again on each attach.
+- Reboot restore: a Claude whose folder was not recorded no longer loses how it was started, and panes running
+  dash, tcsh or ksh are resumed like the others.
+- Updating Claude Code stops only Claude's own process for a conversation, not anything whose command line
+  mentions its id, and waits for it to end instead of a fixed second.
+- Sharing a page asks for a new link when the earlier one was made under another account than the project's
+  own (it compared with the account for all projects).
+- `DO_NOT_TRACK=0` now means the same everywhere (tracking allowed), as the telemetry already read it; the local
+  command counts read it as "off".
+- Yearly ledger roll no longer relies on a 0.2 s pause to catch a line written while it moves the file.
+- Removed the status-line prompts kept for tmux older than 3.3 (hivemux needs 3.3): they built a tmux command
+  from the typed name, and quotes in a name broke out of it.
+
+- Sidebar: only one sidebar per server now reads Claudes' screens to see an answered dialog or an Esc that
+  stopped a turn, and measures background shells. Every sidebar on screen did all of it, so with several screens
+  the work multiplied and two could set a card's state over each other. If that sidebar goes away, another takes
+  over within seconds.
+- Sidebar: a hidden window's frame drawn for it no longer goes over the sidebar that just woke there. A double
+  click (rename) needs both clicks from the same screen, so two screens clicking the same card no longer rename
+  it. A desktop notice no longer lands in the middle of a frame and leaves stray letters.
+
+- Teams: team.toml is read properly on the Python that comes with macOS. Single-quoted strings, a `[` or `{`
+  inside a string, a `#` after an escaped quote, and triple-quoted text over lines no longer break it or read
+  the wrong thing, and a mistake says its line. A role whose id cannot be used is shown on the team page
+  instead of disappearing without a word.
+- Teams: a role's kind is no longer guessed from its name ("qa" inside another word made a role a checker). It
+  is what team.toml says, or else follows lead and read-only. Teams made before keep the kinds they showed:
+  they are written into team.toml once. The page-sharing role is likewise no longer picked by the word
+  "design".
+- Teams: steps that waited a fixed second or two for Claude's prompt to come back after a turn now wait for the
+  prompt itself, so they no longer type too early on a busy Mac. The same goes for renaming.
+- Teams: disbanding takes every team mark off the roles' panes (some stayed and held a later Claude there or
+  marked its prompts as hivemux's). A role's Claude is known by the pid its hook recorded, not by a process
+  name. The day report counts a day the clocks change as 23 or 25 hours, and a file only renamed today no
+  longer shows as new.
+
+- Renaming a task no longer types `/rename` onto what you were writing in Claude's prompt (and sends both with
+  Enter), or into an open dialog as an answer. It goes through hivemux's mod, or is typed only into an empty
+  prompt; with a draft there, Claude gets the name when the next turn ends. Reconnecting Remote Control with the
+  name also waits for an empty prompt, and if its menu has changed it closes it instead of pressing Enter on
+  whatever is chosen.
+
+- Accounts: with many accounts, adding an API key account looked as if a pasted key went nowhere. The list ran
+  down over the line the key shows on, so the key was drawn over. The popup is now taller with more accounts, and
+  when it still does not fit, the list scrolls with the selection (↑ / ↓ say how many more) so what you type and
+  paste always shows.
+
+- Sidebar and bee office: subagent counts, today's honey and the list of files a turn changed no longer lose
+  updates when several hooks run at once (parallel tool calls, many subagents or panes). Two hooks that read the
+  same value each wrote their own, so 40 subagents started together could show as 6, and one could stay "running"
+  after all had returned. These updates now take turns.
+
+- Teams: whether a diet waits because a role asked you something is no longer guessed from how its answer ends (a
+  "?" or "let me know"). A quoted question or one asked back held diets for nothing, and a question in other words
+  was missed. A diet now waits when the role opened a question in questions.md during that turn, and an answer you
+  have not looked at yet is always kept for the fresh start to point to, whatever it says.
+
+- API terminal: running background work (a shell, a subagent) is no longer ended by a reconnect. `/rename` and
+  `/effort` wait for it to finish before connecting again, and so does going back to Claude Code. A diet first asks
+  Claude to wrap the work up, at most twice, as Claude Code does. The ↓ menu now acts on the task you chose even
+  when the list changes under it (it could stop another task or crash). Closing or killing the pane puts the
+  terminal and the mouse wheel back. What tools and `!` commands print is cleaned: colours and links stay, but cursor
+  moves, screen clears and progress bars no longer break the screen. In a short pane (a tight team grid) the input
+  shrinks to keep a few rows of output, which used to vanish. When the Claude process behind it ends, it connects
+  again (it used to sit with nothing behind the prompt), and stops after three breaks in a minute. A failing command
+  or account check says so instead of closing the terminal, a key sequence split between two reads is no longer
+  typed as text, and the account file is no longer reloaded every five seconds.
+- Switching accounts (or a usage limit arriving) no longer restarts a Claude on your screen while you are typing in
+  its prompt: it waits until you send or clear what you wrote.
+
+- Teams: replacing a team with another template no longer leaves the old team's conversations to be resumed by the
+  new roles: the old team is put away as with disband first, and replacing one whose Claudes are running asks you to
+  stop or disband it. The diet button tells you when background work is still running (it never could).
+- Linux: the daily update check no longer stops after the first one.
+
+- Updating, restarting, clocking out or closing a Claude no longer stops another program in its pane. After Claude
+  crashed, a dev server started there (`node server.js`) was taken for Claude: it was stopped and `claude --resume`
+  was typed over it. Claude now notes its own process when it starts (bin/hivemux-claude-pid), and only that
+  process is stopped; account checks no longer take any `node` for Claude either.
+- After a reboot, panes that were running Python when saved are no longer closed as leftover sidebars; only the
+  panes that really were sidebars are.
+- Teams: edits that come at the same moment no longer undo each other. team.toml (the team page and the sidebar),
+  the record of which Claude was which role (every role starting at once on `team up`) and the accounts at their
+  usage limit (two reaching it together) are each changed under a lock; and a team's watches have one runner, so a
+  check no longer runs twice and wakes the role twice.
+
+- Typing into a Claude has one way now (bin/hivemux_type.py), used by teams and account moves alike. The account
+  move's wrap-up request (about 900 letters) was typed with Enter right behind it; Claude Code took the burst as a
+  paste, the Enter became a new line, and the request sat unsent while the move waited 20 minutes for notes. Typed
+  prompts are now sent on one line, Enter after a pause and again if still there, never into an open dialog or over
+  what you are typing; a diet's fresh start attaches its notes even when the project's path has a space in it; and
+  the "go on after the usage limit" line no longer waits a fixed time first.
+
+- Sidebar: clicking a card no longer leaves the keyboard dead. A click moved the focus to the sidebar and only the
+  sidebar's own handling of the release moved it back, so a release it never got (a popup open, a sidebar just
+  waking, a resize grip left set) left your keys going to the sidebar, which drops them. A left click now reaches
+  the sidebar without taking the focus, the grip mark is cleared wherever the drag ends, and a card that goes to
+  another pane of the same window stays there.
+- Popups pause the sidebars under them in one place (hivemux-modal), one mark per open popup: a popup that was
+  killed no longer pauses the sidebars for good, and closing one popup no longer unpauses another still open.
+- Office: pages your Claudes made (artifact copies) open sandboxed, so a script in one can no longer press options,
+  clock out or run anything through the office. Requests that act (answers, shifts, team edits, a connected
+  computer's report over ssh) are taken only from the office's own pages, so another website cannot trigger them,
+  even with an image link; and the office's pages cannot be shown inside another site's frame.
+
+- Teams: role files follow the template's new wording. A project's role files were copied once from the template,
+  so when an update changed a line (the web & app lead's board moved out of docs/board.md) the role kept working by
+  the old one. hivemux now keeps the template as it was copied (`.hivemux/roles/.base/`) and, when the template
+  changes, puts the new lines in where the role file still has the old ones; lines you changed stay yours. Teams made
+  before this find the template version they started from. A running role whose file changed restarts when free.
+
+- Teams: a question waiting for you stays on the Board until it is answered. hivemux used to close all of a role's
+  open questions whenever you typed in its window, so asking that role something else ("is that fix deployed?") took
+  its question off the Board before you had answered it; a diet's fresh start and the "go on after the usage limit"
+  line did the same. Now only the team page (an answer or Mark answered) and the role itself (you answered in its
+  window, and it writes the answer under the question) close one. Answers from the team page are written into
+  questions.md before the role is woken, a question is found by its heading even after lines were added above it,
+  and the role that asked is told the same way everywhere (a "개발2" question no longer goes to 개발, and English
+  names work too). Roles point you to the team page's Board tab for their questions, not to a file of hivemux's.
+
+- API terminals: background work is on the mode row, as in Claude Code: `1 shell` (or `2 background tasks` with
+  subagents) and what the first one does, from the moment it starts until it ends. Before, only the sidebar showed
+  it, and a terminal waiting on a shell looked as if nothing was going on. ↓ on an empty prompt lists them (what
+  each does, how long it has run): Enter shows the last lines it printed and where the whole output is, x stops it,
+  Esc closes the list.
+
+- API terminals: going down the `/` menu no longer breaks the screen. A command whose description has a line break
+  (the claude-api skill's) took two rows, so the prompt pinned at the bottom grew past its rows, pushed the screen up
+  and left the old menu behind. Each command is now one row.
+
 ## 0.1.105 — 2026-12-04
 
 - Teams: a role with an advisor is no longer stopped for a diet it does not need. The context size added up every

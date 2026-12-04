@@ -40,6 +40,22 @@ input="$(cat)"
 TMUX_BIN="$(command -v tmux || echo /opt/homebrew/bin/tmux)"
 JQ="$(command -v jq || echo /usr/bin/jq)"
 t() { "$TMUX_BIN" "$@" </dev/null >/dev/null 2>&1; }
+# locked <name> <command...>: run a read-modify-write of a tmux option (a counter, a list) alone. Hooks run at the
+# same time (parallel tool calls, subagents, many panes), and two that read the same value lost one change. A mkdir
+# lock (macOS has no flock); a lock left by a killed hook is taken over after about two seconds
+# locked <이름> <명령...>: tmux 옵션의 읽고-고쳐-쓰기 (카운터, 목록) 를 혼자 한다. 훅은 동시에 돈다 (병렬 도구 호출,
+# 서브에이전트, 여러 칸). 둘이 같은 값을 읽으면 바뀐 것 하나를 잃었다. mkdir 잠금 (macOS 에는 flock 이 없다).
+# 죽은 훅이 남긴 잠금은 2초쯤 뒤 넘겨받는다
+locked() {
+  local d="${TMPDIR:-/tmp}/hivemux-$UID-locks" l i=0 rc
+  mkdir -p "$d" 2>/dev/null; l="$d/${1//[^A-Za-z0-9_-]/_}"; shift
+  until mkdir "$l" 2>/dev/null; do
+    i=$((i + 1)); [ "$i" -ge 200 ] && { rm -rf "$l"; mkdir "$l" 2>/dev/null; break; }
+    sleep 0.01
+  done
+  "$@"; rc=$?
+  rmdir "$l" 2>/dev/null; return $rc
+}
 field() { printf '%s' "$input" | "$JQ" -r --arg k "$1" '.[$k] // empty' 2>/dev/null; }
 # Claude Code can move a conversation into its background daemon ("migration", e.g. while a subagent runs): it goes
 # on there as a new session without the pane's TMUX and TMUX_PANE, and the pane only shows it. Its hooks wrote
@@ -87,6 +103,26 @@ adopt() {
 shell="$("$TMUX_BIN" display -p -t "$TMUX_PANE" '#{pane_pid}' 2>/dev/null)"
 [ -n "$adopted" ] || [ -z "$shell" ] || ps -A -o pid=,ppid= 2>/dev/null |
   awk -v p=$$ -v s="$shell" '{ up[$1] = $2 } END { while (p > 1 && n++ < 64) { if (p == s) exit 0; p = up[p] } exit 1 }' || exit 0
+# The process to stop for this pane's Claude, "<pid> <start time>" for @claude_pid (bin/hivemux-claude-pid): the
+# Claude that ran this hook, the first process above it that is not a shell (Claude runs hooks through one). Under
+# the Agent SDK (bin/hivemux-sdk) its python terminal, the shell's child: stopping that gives the shell back
+# 이 칸의 Claude 를 끌 때 멈출 프로세스, @claude_pid 에 적을 "<pid> <시작 시각>" (bin/hivemux-claude-pid): 이 훅을
+# 돌린 Claude, 훅 위에서 셸이 아닌 첫 프로세스 (Claude 는 훅을 셸로 돌린다). Agent SDK 에서는 (bin/hivemux-sdk) 셸의
+# 자식인 그 python 터미널: 그것을 멈춰야 셸이 돌아온다
+claude_self() {
+  local p=$$ up comm me=""
+  [ -n "$shell" ] || return
+  while up="$(ps -o ppid= -p "$p" 2>/dev/null)" && up="${up// /}" && [ -n "$up" ] && [ "$up" -gt 1 ]; do
+    [ "$up" = "$shell" ] && break
+    comm="$(ps -o comm= -p "$up" 2>/dev/null)"
+    [ -z "$me" ] && ! [[ "${comm##*/}" =~ ^-?(zsh|bash|fish|sh|dash|tcsh|ksh)$ ]] && me="$up"
+    p="$up"
+  done
+  [ "$up" = "$shell" ] || return
+  [ -n "$HIVEMUX_SDK" ] && me="$p"
+  [ -n "$me" ] && printf '%s %s' "$me" "$(hivemux_proc_start "$me")"
+}
+. "$(dirname "$0")/hivemux-claude-pid"
 # What the pane's shell ran to start this Claude when it is a wrapper: a program that starts Claude itself
 # (peer-claude), not Claude or a command that names it (caffeinate claude). Its own resume arguments dropped
 # 이 Claude 를 띄우려고 칸의 셸이 실행한 것이 래퍼일 때 그 명령: Claude 를 스스로 띄우는 프로그램 (peer-claude).
@@ -177,7 +213,8 @@ why() { # why [<kind> <text>]
 
 # A file this turn changed (Edit, Write...): kept once each until the next prompt
 # 이번 턴에 고친 파일 (Edit, Write...): 다음 프롬프트까지 하나씩 모은다
-touched() {
+touched() { locked "touched$TMUX_PANE" touched_; }
+touched_() {
   local f cur; f="$(printf '%s' "$input" | "$JQ" -r '.tool_input.file_path // .tool_input.notebook_path // empty' 2>/dev/null)"
   case "$f" in ""|"$HOME/.claude/"*) return ;; esac   # not Claude's own plans and notes / Claude 자신의 계획과 메모는 빼고
   cur="$("$TMUX_BIN" show -pqv -t "$TMUX_PANE" @claude_touched 2>/dev/null)"
@@ -197,7 +234,8 @@ teamlog() {
 
 # One more task finished today (a new day starts again from 1)
 # 오늘 끝난 작업 하나 더 (날이 바뀌면 1부터)
-honey() {
+honey() { locked honey honey_; }
+honey_() {
   local today cur
   today="$(date +%F)"; cur="$("$TMUX_BIN" show -gqv @hivemux-honey 2>/dev/null)"
   if [ "${cur%% *}" = "$today" ]; then t set -g @hivemux-honey "$today $(( ${cur##* } + 1 ))"
@@ -206,7 +244,8 @@ honey() {
 
 # Subagents running on this pane: +1 when Claude starts one (the Agent tool, Task before), -1 when it returns
 # 이 칸에서 도는 서브에이전트 수: Claude 가 하나 띄우면 (Agent 도구, 예전 이름 Task) +1, 돌아오면 -1
-agents() { # agents <+1|-1|count>
+agents() { locked "agents$TMUX_PANE" agents_ "$@"; }
+agents_() { # agents <+1|-1|count>
   local n
   case "$1" in
     [0-9]*) n="$1" ;;
@@ -246,6 +285,13 @@ case "$event" in
     # Agent SDK 로 돌 때 (bin/hivemux-sdk) 칸은 돌아갈 Claude Code 대화를 그대로 둔다
     sid="$(field session_id)"; cwd="$(field cwd)"; [ -n "$HIVEMUX_SDK" ] && sid="$HIVEMUX_SDK_FOR"
     [ -n "$sid" ] && t set -p -t "$TMUX_PANE" @claude_session "$sid"
+    # the Claude process itself, so nothing else that runs in the pane later is taken for it (bin/hivemux-claude-pid).
+    # Moved into the daemon (above): the pane's own Claude stays
+    # Claude 프로세스 자체를 적는다. 나중에 칸에서 도는 다른 것을 Claude 로 알지 않게 (bin/hivemux-claude-pid).
+    # 데몬으로 옮겨 감 (위): 칸의 Claude 는 그대로다
+    if [ -z "$adopted" ]; then
+      me="$(claude_self)"; [ -n "$me" ] && t set -p -t "$TMUX_PANE" @claude_pid "$me"
+    fi
     # on the sidebar first: the hook has five seconds, and on a busy Mac (a clock in, many Claudes) it ran out
     # before the end, so the card stayed away until the first prompt. The end may set another state
     # 먼저 사이드바에: 훅은 5초를 받는데, 바쁜 맥 (출근, Claude 여럿) 에서 끝까지 가기 전에 끝나 첫 입력 전까지
@@ -320,7 +366,7 @@ case "$event" in
     fi
     ;;
   UserPromptSubmit|PermissionDenied)
-    [ "$event" = UserPromptSubmit ] && t set -pu -t "$TMUX_PANE" @claude_touched   # a new turn / 새 턴
+    [ "$event" = UserPromptSubmit ] && locked "touched$TMUX_PANE" t set -pu -t "$TMUX_PANE" @claude_touched   # a new turn / 새 턴
     # the user typed into a team role's window: its open questions count as answered (bin/hivemux-team)
     # 사용자가 팀 역할 창에 입력함: 그 역할의 열린 질문은 답한 것으로 (bin/hivemux-team)
     [ "$event" = UserPromptSubmit ] && [ -n "$("$TMUX_BIN" show -pqv -t "$TMUX_PANE" @hivemux-role 2>/dev/null)" ] &&
@@ -490,13 +536,13 @@ case "$event" in
     t set -pu -t "$TMUX_PANE" @claude_state
     t set -pu -t "$TMUX_PANE" @claude_state_at
     t set -wu -t "$TMUX_PANE" @claude_state
-    t set -pu -t "$TMUX_PANE" @claude_agents
+    agents 0
     t set -pu -t "$TMUX_PANE" @claude_bg; t set -wu -t "$TMUX_PANE" @claude_bg
     t set -pu -t "$TMUX_PANE" @claude_bg_what; t set -pu -t "$TMUX_PANE" @claude_bg_cpu
     t set -pu -t "$TMUX_PANE" @claude_pwd
     t set -pu -t "$TMUX_PANE" @claude_plan
     t set -pu -t "$TMUX_PANE" @claude_wait; t set -pu -t "$TMUX_PANE" @claude_wait_by
-    t set -pu -t "$TMUX_PANE" @claude_touched
+    locked "touched$TMUX_PANE" t set -pu -t "$TMUX_PANE" @claude_touched
     # Forget the mapping only on a deliberate exit; reboots and kills still resume
     # 직접 종료했을 때만 매핑 삭제 -> 재부팅/강제 종료는 재개된다
     case "$(field reason)" in

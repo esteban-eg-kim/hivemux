@@ -48,20 +48,20 @@ hung() { # hung <binary>: tell why there's no version / 버전이 없는 까닭�
               "$1 did not start within 20 s. macOS may be showing a prompt on this Mac's screen: press Open there, or try $(basename "$1") --version in a terminal.")"
 }
 
-# The Claude process in a pane: a child of the pane's shell / 칸의 Claude 프로세스: 칸 셸의 자식
-claude_pid() {
-  ps -ax -o pid=,ppid=,comm= | awk -v p="$1" '$2 == p && $3 ~ /(^|\/)(claude|node)$/ { print $1; exit }'
-}
+# The Claude process in a pane (bin/hivemux-claude-pid) / 칸의 Claude 프로세스 (bin/hivemux-claude-pid)
+. "$(dirname "$(realpath "$0" 2>/dev/null || echo "$0")")/hivemux-claude-pid"   # hivemux_claude_pid <pane>
 # The binary a process runs / 프로세스가 실행 중인 파일
 exe() { "$HM_BIN/hivemux-os" exe "$1"; }
 
 # Still on an old version: its binary is not the one `claude` is now (a node install can't tell: only after an update)
 # 아직 예전 버전: 실행 파일이 지금의 `claude` 가 아니다 (node 설치는 알 수 없어 업데이트했을 때만)
+# The API terminal (bin/hivemux-sdk, a python) runs the SDK's own claude, which no update of Claude Code changes
+# API 터미널 (bin/hivemux-sdk, python) 은 SDK 에 든 claude 를 돌린다. Claude Code 를 업데이트해도 바뀌지 않는다
 outdated() { # outdated <pid> <current binary> <updated 0|1>
   local e; e="$(exe "$1")"
   case "${e##*/}" in
     node) [ "$3" = 1 ] ;;
-    "") return 1 ;;
+    "" | [Pp]ython*) return 1 ;;
     *) [ "$(readlink -f "$e" 2>/dev/null || echo "$e")" != "$2" ] ;;
   esac
 }
@@ -72,7 +72,7 @@ restart() {
   local pane="$1" pp pid st at sid cwd cmd i pend
   pp="$(t display -p -t "$pane" '#{pane_pid}')" || return 0
   [ -n "$pp" ] || return 0
-  pid="$(claude_pid "$pp")"
+  pid="$(hivemux_claude_pid "$pane")"
   sid="$(t show -pqv -t "$pane" @claude_session)"; cwd="$(t show -pqv -t "$pane" @claude_cwd)"
   [ -n "$sid" ] || { t set -pu -t "$pane" @claude_restart_pending; return 0; }
   # clocked out (bin/hivemux-shift): clocking in starts it again, on the new version
@@ -104,6 +104,16 @@ restart() {
   pend="$(t show -pqv -t "$pane" @claude_restart_pending)"
   if [ "$pend" = now ]; then
     case "$st" in run) return 1 ;; wait) [[ "$(t show -pqv -t "$pane" @claude_wait)" == error* ]] || return 1 ;; esac
+    # on a screen with something typed in its prompt: after it is sent or cleared (a restart threw the draft away,
+    # with a usage limit coming while you wrote)
+    # 화면에 보이고 입력창에 쓰던 글이 있다: 보내거나 지운 뒤에 (다시 시작하면 쓰던 글을 버렸다. 글을 쓰는 동안
+    # 사용 한도가 오면 그랬다)
+    # (3 = a draft; a check that fails does not hold it back / 3 = 쓰던 글. 확인이 실패하면 막지 않는다)
+    if t list-clients -F '#{window_id}' | grep -qxF "$(t display -p -t "$pane" '#{window_id}')"; then
+      python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import hivemux_type as h; sys.exit(0 if h.prompt_free(sys.argv[2]) else 3)' \
+        "$HM_BIN" "$pane" 2>/dev/null
+      [ $? = 3 ] && return 1
+    fi
   else
     case "$st" in run) return 1 ;; wait) [ "$pend" = back ] && [[ "$(t show -pqv -t "$pane" @claude_wait)" == error* ]] || return 1 ;; esac
     t list-clients -F '#{window_id}' | grep -qxF "$(t display -p -t "$pane" '#{window_id}')" && return 1
@@ -128,7 +138,23 @@ resume() { # resume <pane> <session id> <cwd>
   # running there, and the resume was refused ("That session is running in the background")
   # Claude Code 가 대화를 데몬으로 옮겼을 수 있다 (bin/hivemux-hook): 칸의 Claude 를 멈춰도 거기서 계속 돌아, 재개가
   # 거절됐다 ("That session is running in the background")
-  pkill -TERM -f -- "--session-id $2 " 2>/dev/null && sleep 1
+  # only Claude's own processes of this user that run this conversation (not anything whose command line has the id
+  # in it: an editor, a log viewer, a grep), and wait for them to end rather than a second that was too short
+  # 이 사용자의, 이 대화를 도는 Claude 자신의 프로세스만 (명령줄에 그 id 가 든 아무것이 아니다: 편집기, 로그 보기,
+  # grep). 1초가 아니라 (모자랐다) 끝날 때까지 기다린다
+  local p d gone i
+  d=""
+  for p in $(pgrep -u "$(id -u)" -f -- "--session-id $2 " 2>/dev/null); do
+    case "$(ps -o comm= -p "$p" 2>/dev/null)" in
+      claude|*/claude|node|*/node) [ "$p" != "$$" ] && kill -TERM "$p" 2>/dev/null && d="$d $p" ;;
+    esac
+  done
+  for i in $(seq 25); do
+    [ -n "$d" ] || break
+    gone=1; for p in $d; do kill -0 "$p" 2>/dev/null && gone=; done
+    [ -n "$gone" ] && break
+    sleep 0.2
+  done
   t set -pu -t "$1" @claude_restart_pending
   # an empty conversation starts fresh, and one that does not stay up is logged (bin/hivemux-resume)
   # 빈 대화는 새로 시작하고, 떠 있지 못하면 기록한다 (bin/hivemux-resume)
@@ -151,11 +177,27 @@ pass() {
 watch() {
   trap '' INT HUP
   local lock="/tmp/hivemux-claude-update-$(id -u)-$(t display -p '#{pid}')" i
-  # held by a live watcher, or one just starting (no pid yet) / 살아 있는 watch, 또는 막 시작한 watch (pid 아직 없음)
-  mkdir "$lock" 2>/dev/null || { i="$(cat "$lock/pid" 2>/dev/null)"; [ -z "$i" ] || kill -0 "$i" 2>/dev/null && exit 0; }
-  echo $$ > "$lock/pid"; trap 'rm -rf "$lock"' EXIT
+  # held by a live watcher, or one just starting (no pid yet); one with no pid for a minute died while starting,
+  # and before, no watcher ran again on this tmux server
+  # 살아 있는 watch, 또는 막 시작한 watch (pid 아직 없음). 1분 동안 pid 가 없으면 시작하다 죽은 것이다. 전에는 이 tmux
+  # 서버에서 watch 가 다시 돌지 않았다
+  take() {
+    until mkdir "$lock" 2>/dev/null; do
+      i="$(cat "$lock/pid" 2>/dev/null)"
+      { [ -n "$i" ] && ! kill -0 "$i" 2>/dev/null; } || { [ -z "$i" ] && [ -n "$(find "$lock" -maxdepth 0 -mmin +1 2>/dev/null)" ]; } || return 1
+      rm -rf "${lock:?}"
+    done
+    echo $$ > "$lock/pid"; trap 'rm -rf "$lock"' EXIT
+  }
+  take || exit 0
   for i in $(seq 14400); do          # 12 hours at most / 최대 12시간
-    [ "$(pass)" = 0 ] && exit 0
+    if [ "$(pass)" = 0 ]; then
+      # one marked during the last pass started a watcher that left at this lock: look once more after letting go
+      # 지난 바퀴 동안 표시된 칸의 watch 는 이 잠금을 보고 나갔다: 잠금을 놓은 뒤 한 번 더 본다
+      rm -rf "$lock"; trap - EXIT
+      [ -n "$(pending)" ] && take || exit 0
+      continue
+    fi
     sleep 3
   done
 }
@@ -189,7 +231,7 @@ claudes() { # claudes <current binary> <updated 0|1> -> "<pane> <old 0|1>" per l
   local p pp pid
   while read -r p pp; do
     [ -n "$(t show -pqv -t "$p" @claude_session)" ] || continue
-    pid="$(claude_pid "$pp")"; [ -n "$pid" ] || continue
+    pid="$(hivemux_claude_pid "$p")"; [ -n "$pid" ] || continue
     if outdated "$pid" "$1" "$2"; then echo "$p 1"; else echo "$p 0"; fi
   done < <(t list-panes -a -F '#{pane_id} #{pane_pid}')
 }

@@ -29,26 +29,42 @@ def send(pane, text):
     box = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "hivemux", "mod")
     path = os.path.join(box, pane.lstrip("%") + ".do")
     os.makedirs(box, exist_ok=True)
-    for _ in range(40):             # one still waiting goes first / 아직 기다리는 것이 먼저
-        if not os.path.exists(path):
-            break
-        time.sleep(0.1)
-    else:
-        return False
     tmp = f"{path}.{os.getpid()}.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump({"text": text}, f, ensure_ascii=False)
-    os.replace(tmp, path)
+    mine = os.stat(tmp).st_ino
+    try:
+        # put in only when no other is waiting, in one step (a link fails on one there): two senders both saw none,
+        # and the second replaced the first, which was lost with no error
+        # 기다리는 것이 없을 때만, 한 번에 넣는다 (있으면 링크가 실패한다): 두 쪽이 모두 없다고 보고, 둘째가 첫째를 덮어
+        # 첫째가 오류 없이 사라졌다
+        for _ in range(40):             # one still waiting goes first / 아직 기다리는 것이 먼저
+            try:
+                os.link(tmp, path)
+                break
+            except FileExistsError:
+                time.sleep(0.1)
+        else:
+            return False
+    finally:
+        os.unlink(tmp)
+
+    def waiting():                  # ours still there, not another's put in after it / 다른 것이 아니라 우리 것이 아직 있다
+        try:
+            return os.stat(path).st_ino == mine
+        except FileNotFoundError:
+            return False
     for _ in range(40):
         time.sleep(0.1)
-        if not os.path.exists(path):
+        if not waiting():
             return True
-    try:
-        os.unlink(path)             # not taken / 가져가지 않았다
-    except FileNotFoundError:
-        return True
-    return False
-
+    if waiting():
+        try:
+            os.unlink(path)         # not taken / 가져가지 않았다
+            return False
+        except FileNotFoundError:
+            pass
+    return True
 
 if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[1] == "send":

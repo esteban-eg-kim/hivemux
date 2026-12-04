@@ -27,8 +27,6 @@ HM_BIN="$(cd "$(dirname "$(realpath "$0" 2>/dev/null || echo "$0")")" && pwd)"
 if [ -n "$client" ] && t list-commands display-popup 2>/dev/null | grep -q -- '-b border-lines'; then
   # in the middle of the screen (bin/hivemux-close-project-ui closes it on "Close")
   # 화면 가운데에 묻는다 ("닫기"를 고르면 bin/hivemux-close-project-ui 가 닫는다)
-  pause="/tmp/hivemux-pause-$(id -u)-$(t display -p '#{pid}')"   # per tmux server / tmux 서버마다
-  : > "$pause"; trap 'rm -f "$pause"' EXIT
   "$HM_BIN/hivemux-modal" "$client" -E -w 64 -h 10 -b rounded \
     -T "#[fg=#f06262,bold] $(say "프로젝트 닫기" "Close project") " -S "fg=#f06262" -s "bg=#1e2128" \
     "$(printf '%q ' "$HM_BIN/hivemux-close-project-ui" "$sess" "$wins" "$claudes")" 2>/dev/null || true

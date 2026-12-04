@@ -194,10 +194,21 @@ bind -n MouseDown1Border if -F "#{E:@hivemux-resize-if}" {
   run-shell -b "#{@hivemux-bin}/hivemux-border down '#{client_tty}'"
 }
 bind -n MouseDrag1Border resize-pane -M
-bind -n MouseDragEnd1Border run-shell -b "#{@hivemux-bin}/hivemux-border up '#{client_tty}' '#{window_id}'"
-bind -n MouseUp1Border      run-shell -b "#{@hivemux-bin}/hivemux-border up '#{client_tty}' '#{window_id}'"
-# a drag that starts on the sidebar grip column becomes tmux's own resize;
-# everything else keeps tmux's default pane mouse behavior
+# a grip drag ends wherever the button comes up, often on the border it moved: the grip mark goes there too, or
+# later drags in any pane resized and the next release (a sidebar card's click) was swallowed
+# 핸들 끌기는 버튼을 어디서 떼든 끝난다. 옮긴 경계선 위인 때가 많다: 거기서도 핸들 표시를 지운다. 안 그러면 뒤의
+# 끌기가 어느 칸에서든 크기를 바꾸고, 다음 뗌 (사이드바 카드 클릭) 이 삼켜졌다
+bind -n MouseDragEnd1Border set -gu @hivemux-grip \; run-shell -b "#{@hivemux-bin}/hivemux-border up '#{client_tty}' '#{window_id}'"
+bind -n MouseUp1Border      set -gu @hivemux-grip \; run-shell -b "#{@hivemux-bin}/hivemux-border up '#{client_tty}' '#{window_id}'"
+# a drag that starts on the sidebar grip column becomes tmux's own resize. A click on the sidebar goes to it
+# without moving the focus there: send-keys -M reaches the pane under the mouse whichever has the focus. The
+# focus used to move on the press and come back only when the sidebar got the release, so a release it never got
+# (a popup open, a sidebar just waking, a grip left set) left the keys going to the sidebar, which drops them: the
+# screen seemed frozen. Other panes keep tmux's default (focus, then the click). A new press ends any grip drag
+# 사이드바 핸들 열에서 시작한 끌기는 tmux 의 크기 바꾸기가 된다. 사이드바 클릭은 초점을 옮기지 않고 사이드바에 간다:
+# send-keys -M 은 초점과 상관없이 마우스 아래 칸에 간다. 전에는 누를 때 초점이 사이드바로 가고 사이드바가 뗌을 받아야
+# 돌아왔다. 그래서 뗌을 받지 못하면 (팝업이 열림, 막 깨어나는 사이드바, 남은 핸들 표시) 키가 사이드바로 가서 버려졌고
+# 화면이 멈춘 것처럼 보였다. 다른 칸은 tmux 기본 그대로 (초점, 그다음 클릭). 새로 누르면 핸들 끌기는 끝난다
 bind -n MouseDown1Pane if -F "#{&&:#{==:#{pane_title},hivemux-sidebar},#{==:#{mouse_x},#{e|-:#{pane_width},1}}}" {
   if -F "#{E:@hivemux-resize-if}" {
     run-shell -b "#{@hivemux-bin}/hivemux-border ghost '#{client_tty}' '#{client_name}' '#{window_id}' '#{pane_id}' '#{window_width}' '#{window_height}' '#{?#{==:#{status-position},top},1,0}'"
@@ -206,8 +217,8 @@ bind -n MouseDown1Pane if -F "#{&&:#{==:#{pane_title},hivemux-sidebar},#{==:#{mo
     run-shell -b "#{@hivemux-bin}/hivemux-border down '#{client_tty}'"
   }
 } {
-  select-pane -t =
-  send-keys -M
+  set -gu @hivemux-grip
+  if -F -t = "#{==:#{pane_title},hivemux-sidebar}" { send-keys -t = -M } { select-pane -t = ; send-keys -M }
 }
 # The wheel over an API terminal (bin/hivemux-sdk, which sets @hivemux-sdk-wheel) goes to it, to scroll above its
 # prompt as Claude Code does: copy mode moved the whole pane and the prompt went up with it. Elsewhere tmux's default

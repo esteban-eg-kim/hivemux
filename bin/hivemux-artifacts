@@ -133,13 +133,24 @@ def accounts():
     return out
 
 
-def current_email():
-    """The email of the account chosen for all projects (bin/hivemux-account) / 모든 프로젝트에 고른 계정의 이메일"""
+def current_email(project=None):
+    """The email of the account chosen for all projects, or for project (a tmux session) when given: a project can have
+    its own (bin/hivemux-account), and its Claudes publish under that one
+    모든 프로젝트에 고른 계정의 이메일. project (tmux 세션) 를 주면 그 프로젝트의 것: 프로젝트마다 따로 고를 수 있고
+    (bin/hivemux-account), 그 Claude 들은 그 계정으로 올린다"""
     base = os.path.dirname(DATA)
-    try:
-        name = open(os.path.join(base, "account")).read().strip()
-    except OSError:
-        name = ""
+    name = ""
+    if project:
+        try:
+            name = subprocess.run([os.path.join(os.path.dirname(os.path.realpath(__file__)), "hivemux-account"), "current", "-s", project],
+                                  capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=10).stdout.strip()
+        except (OSError, subprocess.TimeoutExpired):
+            name = ""
+    if not name:
+        try:
+            name = open(os.path.join(base, "account")).read().strip()
+        except OSError:
+            name = ""
     path = (os.path.join(base, "accounts", name, ".claude.json") if name and name != "default"
             else os.path.expanduser("~/.claude.json"))
     try:
@@ -218,7 +229,7 @@ def pages(folders, items):
 def page_prompt(pg, what, ko=True):
     """The request to share a page, or to bring back what was said on it / 공유해 달라는, 또는 달린 의견을 거둬 달라는 요청"""
     note, url = re.sub(r"\.html?$", ".share.md", pg["path"], flags=re.I), (pg["shared"] or {}).get("url", "")
-    if what == "share" and url and pg["shared"]["email"] not in ("", current_email()):
+    if what == "share" and url and pg["shared"]["email"] not in ("", current_email(pg.get("project"))):
         url = ""                        # another account's: a new one / 다른 계정의 것: 새로 올린다
     if what == "share":
         return (f"아래 HTML 파일을 아티팩트로 공유해 주십시오.\n- 파일: {pg['path']}\n" + (f"- 전에 올린 주소 (같은 주소에 올리기): {url}\n" if url else "")

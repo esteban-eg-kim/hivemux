@@ -652,10 +652,22 @@ doctor() {
   fi
 }
 
+# DO_NOT_TRACK / HIVEMUX_NO_TELEMETRY say no as bin/hivemux-telemetry reads them: anything but "", 0, false, no.
+# "Set at all" counted DO_NOT_TRACK=0 as no here, and as yes there
+# DO_NOT_TRACK / HIVEMUX_NO_TELEMETRY 를 bin/hivemux-telemetry 처럼 읽는다: "", 0, false, no 가 아니면 거절.
+# "정해져 있기만 하면" 이라 DO_NOT_TRACK=0 이 여기서는 거절, 거기서는 허락이었다
+tracking_off() {
+  local v
+  for v in "${DO_NOT_TRACK:-}" "${HIVEMUX_NO_TELEMETRY:-}"; do
+    v="$(printf '%s' "$v" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+    case "$v" in ""|0|false|no) ;; *) return 0 ;; esac
+  done
+  return 1
+}
 # a use of a command, by its name only, when you said yes to the feature counts (bin/hivemux-telemetry)
 # 명령을 한 번 씀. 이름만, 기능별 횟수에 동의했을 때만 (bin/hivemux-telemetry)
 case "${1:-}" in setup|uninstall|terminal|doctor|connect|open|office|update-claude|update|upgrade|team|account)
-  [ "$(cat "$DATA/usage-stats" 2>/dev/null)" = on ] && [ -z "${DO_NOT_TRACK:-}${HIVEMUX_NO_TELEMETRY:-}" ] &&
+  [ "$(cat "$DATA/usage-stats" 2>/dev/null)" = on ] && ! tracking_off &&
     echo "cli.$1" >> "$DATA/usage-counts" 2>/dev/null ;; esac
 
 case "${1:-help}" in

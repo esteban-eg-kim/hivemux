@@ -184,25 +184,36 @@ case "$1" in
   rebuild)
     # Right after a restore (called after bin/hivemux-panes restore).
     # 복원 직후 (bin/hivemux-panes restore 다음에 호출).
-    # tmux-resurrect brings saved sidebar panes back as plain shells, and the shell overwrites the title,
-    # tmux-resurrect 는 저장 당시 사이드바 칸을 일반 셸로 되살리고, 셸이 칸 제목을 덮어쓴다.
-    # so read which pane indexes were sidebars from the snapshot file instead of the title.
-    # 그래서 제목이 아니라 저장본 파일에서 "사이드바였던 칸 번호"를 읽어 지운다.
-    # Resolve all pane ids first, then kill, so indexes do not shift.
-    # 칸 id 를 먼저 모두 구한 뒤 지워야 번호가 밀리지 않는다.
-    dir="$(t show -gqv @resurrect-dir)"; dir="${dir/#\~/$HOME}"
-    [ -n "$dir" ] || { [ -d "$HOME/.tmux/resurrect" ] && dir="$HOME/.tmux/resurrect" || dir="${XDG_DATA_HOME:-$HOME/.local/share}/tmux/resurrect"; }
-    ghosts=""
-    if [ -f "$dir/last" ]; then
-      while read -r target; do
-        id="$(t display -p -t "$target" '#{pane_id} #{pane_current_command}' 2>/dev/null)" || continue
-        case "${id#* }" in Python|python3) continue ;; zsh|bash|fish|sh|cat) ghosts+="${id%% *} " ;; esac
-      done < <(awk -F '\t' -v T="$TITLE" '$1=="pane" && ($7==T || $7=="claude-sidebar" || $10=="Python" || $10=="python3") {print $2":"$3"."$6}' "$dir/last")
+    # tmux-resurrect brings saved sidebar panes back as plain shells (with the saved title). Which panes were
+    # sidebars comes from the list saved with the snapshot (bin/hivemux-panes save: the panes started with
+    # hivemux-sidebar-view), not from a title or a program name: any pane that ran Python when saved (a script,
+    # an API terminal) was taken for a sidebar and closed with what it held, and a resting sidebar was closed too.
+    # Only a pane that is a shell now and does not run the view goes. Pane ids first, then kill: no index shifts
+    # tmux-resurrect 는 저장 당시 사이드바 칸을 (저장된 제목과 함께) 보통 셸로 되살린다. 어느 칸이 사이드바였는지는
+    # 저장본과 함께 적은 목록에서 읽는다 (bin/hivemux-panes save: hivemux-sidebar-view 로 시작한 칸). 제목이나 프로그램
+    # 이름이 아니다: 저장할 때 Python 을 돌리던 칸 (스크립트, API 터미널) 을 사이드바로 알고 그 안의 것과 함께 닫았고,
+    # 쉬던 사이드바도 닫았다. 지금 셸이고 사이드바를 돌리지 않는 칸만 닫는다. 칸 id 를 먼저 모두 구한 뒤 지운다:
+    # 번호가 밀리지 않는다
+    list="${XDG_DATA_HOME:-$HOME/.local/share}/hivemux/sidebars.tsv"
+    targets=""
+    if [ -f "$list" ]; then targets="$(cat "$list")"
+    else
+      # a snapshot saved before that list (once, after an update): its panes saved with the sidebar's title, which a
+      # sidebar keeps fixed (allow-set-title off in ensure_one)
+      # 그 목록 전에 저장한 저장본 (업데이트 뒤 한 번): 사이드바 제목으로 저장된 칸. 사이드바는 제목을 고정한다
+      # (ensure_one 의 allow-set-title off)
+      dir="$(t show -gqv @resurrect-dir)"; dir="${dir/#\~/$HOME}"
+      [ -n "$dir" ] || { [ -d "$HOME/.tmux/resurrect" ] && dir="$HOME/.tmux/resurrect" || dir="${XDG_DATA_HOME:-$HOME/.local/share}/tmux/resurrect"; }
+      [ -f "$dir/last" ] && targets="$(awk -F '\t' -v T="$TITLE" '$1=="pane" && $7==T {print $2":"$3"."$6}' "$dir/last")"
     fi
-    # also the ones that still have the title
-    # 제목이 남아 있는 경우도 함께
-    ghosts+="$(t list-panes -a -F '#{pane_id} #{pane_title} #{pane_current_command}' |
-      awk -v T="$TITLE" '$2==T && $3!="Python" && $3!="python3"{printf "%s ", $1}')"
+    ghosts=""
+    while read -r target; do
+      [ -n "$target" ] || continue
+      id="$(t display -p -t "$target" '#{pane_id} #{pane_current_command} #{m:*hivemux-sidebar-view*,#{pane_start_command}}' 2>/dev/null)" || continue
+      read -r id cmd view <<< "$id"
+      [ "$view" = 1 ] && continue
+      [[ "${cmd#-}" =~ ^(zsh|bash|fish|sh|dash|tcsh|ksh|login)$ ]] && ghosts+="$id "
+    done <<< "$targets"
     # never the last pane of a window: if the work pane is gone, a shell is better than a closed window
     # (all windows closing ends the tmux server)
     # 창의 마지막 칸은 지우지 않는다: 작업 칸이 없어졌다면 창이 닫히는 것보다 셸이 남는 편이 낫다

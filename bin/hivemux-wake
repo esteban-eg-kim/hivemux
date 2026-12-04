@@ -16,9 +16,14 @@
 #
 #   hivemux-wake <Mac>     clear, then wake / 정리하고 깨우기
 #   hivemux-wake           clear only (a screen attached) / 정리만 (화면이 붙음)
-# the waiter's shell is a child of the ssh session (sshd-session on macOS, sshd on Linux) while it lives
-# 대기의 셸은 살아 있는 동안 ssh 세션(macOS 는 sshd-session, Linux 는 sshd)의 자식이다
+# Left behind: the connection the waiter's shell came by is gone, so the shell was handed to the system (launchd,
+# init, systemd as the user's reaper). Not "its parent is not sshd": over Tailscale SSH (tailscaled) or another
+# ssh server the parent is something else, and live waiters were ended, so Ctrl+V and the office did nothing
+# 남은 것: 대기의 셸이 타고 온 연결이 없어져 셸이 시스템에 넘겨졌다 (launchd, init, 사용자 수거자인 systemd).
+# "부모가 sshd 가 아니다" 가 아니다: Tailscale SSH (tailscaled) 나 다른 ssh 서버에서는 부모가 다른 것이라, 살아 있는
+# 대기까지 끝내 Ctrl+V 와 사무실이 아무것도 하지 않았다
 ps -axo pid=,ppid=,args= 2>/dev/null | awk '
   { pid = $1; pp[pid] = $2; $1 = $2 = ""; a[pid] = substr($0, 3) }
-  END { for (p in a) if (a[p] ~ /^tmux wait-for hivemux-paste-[^ ]+$/) { s = pp[p]; if (a[pp[s]] !~ /sshd/) print p, s } }' | xargs kill 2>/dev/null
+  END { for (p in a) if (a[p] ~ /^tmux wait-for hivemux-paste-[^ ]+$/) { s = pp[p]; g = pp[s]
+          if (g == "" || g == 1 || a[g] ~ /^([^ ]*\/)?(launchd|init|systemd)( |$)/) print p, s } }' | xargs kill 2>/dev/null
 [ -z "$1" ] || tmux wait-for -S "hivemux-paste-$1"

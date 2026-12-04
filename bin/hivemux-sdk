@@ -274,13 +274,23 @@ def note_back(sid, ask, answer, cost):
 
 # ── back to Claude Code / Claude Code 로 돌아가기 ──
 
+ACCOUNT = {}
+
+
 def account_module():
+    """bin/hivemux-account as a module, loaded again only when the file changed (an update): it was run anew every
+    5 seconds (watch_back)
+    bin/hivemux-account 를 모듈로. 파일이 바뀌었을 때만 (업데이트) 다시 읽는다: 5초마다 새로 실행됐다 (watch_back)"""
     import importlib.machinery, importlib.util
-    loader = importlib.machinery.SourceFileLoader("hivemux_account", os.path.join(HERE, "hivemux-account"))
-    spec = importlib.util.spec_from_loader("hivemux_account", loader)
-    mod = importlib.util.module_from_spec(spec)
-    loader.exec_module(mod)
-    return mod
+    path = os.path.join(HERE, "hivemux-account")
+    at = os.stat(path).st_mtime
+    if ACCOUNT.get("at") != at:
+        loader = importlib.machinery.SourceFileLoader("hivemux_account", path)
+        spec = importlib.util.spec_from_loader("hivemux_account", loader)
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+        ACCOUNT.update(at=at, mod=mod)
+    return ACCOUNT["mod"]
 
 
 def chosen_now(a):
@@ -663,6 +673,8 @@ RST, BOLD, ITAL, STRIKE = "\x1b[0m", "\x1b[1m", "\x1b[3m", "\x1b[9m"
 WHITE, GRAY, RULE, CODE, LINK = "\x1b[38;5;231m", "\x1b[38;5;246m", "\x1b[38;5;244m", "\x1b[38;5;153m", "\x1b[94m"
 CLAUDE, SHIMMER, MODE = "\x1b[38;5;174m", "\x1b[38;5;180m", "\x1b[38;5;220m"
 GREEN, RED, PINK = "\x1b[38;5;114m", "\x1b[38;5;210m", "\x1b[38;5;211m"
+# the background work on the mode row, as Claude Code colours it / 모드 줄의 배경 작업, Claude Code 의 색으로
+TEAL = "\x1b[38;5;80m"
 USER_BG, ADD_BG, DEL_BG = "\x1b[48;5;237m", "\x1b[48;5;22m", "\x1b[48;5;52m"
 SPIN = "·✢✳✶✻✽✻✶✳✢"
 DOING = ("Thinking", "Pondering", "Unraveling", "Cooking", "Brewing", "Simmering", "Noodling", "Percolating",
@@ -679,6 +691,30 @@ except ImportError:
 
 def plain(s):
     return ANSI_RE.sub("", s)
+
+
+# what others print (tool results, ! shell, background output) may carry any escape: kept are colours (SGR) and
+# links (OSC 8), what fit() and screen_rows() count; dropped are cursor moves, clears, titles, other controls, which
+# moved the cursor out of the pinned rows and broke the screen
+# 남이 찍은 것 (도구 결과, ! 셸, 배경 출력) 에는 아무 이스케이프나 있을 수 있다: fit() 과 screen_rows() 가 세는 색 (SGR)
+# 과 링크 (OSC 8) 만 두고, 커서 이동, 지우기, 제목, 그 밖의 제어 문자는 버린다. 이것들이 커서를 고정한 줄 밖으로 옮겨
+# 화면을 깨뜨렸다
+KEEP_RE = re.compile(r"(\x1b\[[0-9;]*m)|\x1b\]8;([^\x07\x1b]*);([^\x07\x1b]*)(?:\x07|\x1b\\)"
+                     r"|\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[PX^_][^\x1b]*(?:\x1b\\)?"
+                     r"|\x1b[ -/]*[0-~]?|[\x00-\x08\x0b-\x1f\x7f]")
+
+
+def clean(s):
+    """s safe to print above the prompt: a line rewritten with \\r (a progress bar) is its last state, tabs are spaces
+    입력창 위에 찍어도 되는 s: \\r 로 다시 쓴 줄 (진행 막대) 은 마지막 상태로, 탭은 공백으로"""
+    def keep(m):
+        if m.group(1):
+            return m.group(1)
+        if m.group(3) is not None:
+            return f"\x1b]8;;{m.group(3)}\x1b\\"      # the one form ANSI_RE knows / ANSI_RE 가 아는 꼴
+        return ""
+    return "\n".join(KEEP_RE.sub(keep, ln.rstrip("\r").split("\r")[-1]).expandtabs(4)
+                     for ln in str(s).split("\n"))
 
 
 def vis(s):
@@ -972,10 +1008,11 @@ def label(name, inp, cwd):
 
 
 def result_text(content):
+    """A tool's result, to show (clean) / 보여 줄 도구 결과 (clean)"""
     if isinstance(content, str):
-        return content
+        return clean(content)
     if isinstance(content, list):
-        return "\n".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
+        return clean("\n".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text"))
     return ""
 
 
@@ -1288,9 +1325,16 @@ class Pinned:
     def lines():
         return shutil.get_terminal_size((100, 30)).lines
 
+    def least(self):
+        """The input's rows at least: three, fewer in a short pane so a few rows stay above (a tight team grid): with
+        none left the scroll region was empty and the screen broke
+        입력은 적어도 세 줄. 낮은 칸 (빽빽한 팀 격자) 에서는 위에 몇 줄이 남게 줄인다: 하나도 안 남으면 스크롤 영역이
+        비어 화면이 깨졌다"""
+        return max(1, min(self.INPUT, self.lines() - 5 - 3))
+
     def most(self):
         """The input's rows at most: half the screen, then it scrolls inside them / 입력은 많아야 화면 반. 그 안에서 스크롤한다"""
-        return max(self.INPUT, self.lines() // 2 - 5)
+        return max(self.least(), self.lines() // 2 - 5)
 
     def shown(self):
         """The rows the input shows / 입력이 보이는 줄 수"""
@@ -1302,7 +1346,7 @@ class Pinned:
         is drawn again from its new start, as on a resize
         고정한 줄이 입력을 따른다: 늘면 위의 내용을 올려 (맨 아래에 찍은 줄처럼 tmux 기록으로) 자리를 만들고, 줄면 남은 줄을
         영역에 돌려준다. 입력창은 크기를 바꿀 때처럼 새 시작 위치에서 다시 그린다"""
-        n = max(self.INPUT, min(self.want(), self.most()))
+        n = max(self.least(), min(self.want(), self.most()))
         if n == self.n:
             return
         if not self.on:
@@ -1333,7 +1377,7 @@ class Pinned:
     def place(self):
         """The region above the pinned rows, and the cursor where the prompt starts / 고정한 줄 위의 영역과 입력창 시작 위치"""
         self.rows = self.lines()
-        self.n = max(self.INPUT, min(self.want(), self.most()))
+        self.n = max(self.least(), min(self.want(), self.most()))
         self.row = min(self.row, self.rows - self.N)
         sys.__stdout__.write(f"\x1b[1;{self.rows - self.N}r\x1b[{self.rows - self.N + 1};1H\x1b[J")
         sys.__stdout__.flush()
@@ -1349,11 +1393,17 @@ class Pinned:
             self.place()
 
     def __enter__(self):
-        if sys.__stdout__.isatty():
+        # a pane with no row left above even a one-row input is left as a plain terminal (see least)
+        # 한 줄 입력 위에도 남는 줄이 없는 칸은 보통 터미널로 둔다 (least 참고)
+        if sys.__stdout__.isatty() and self.lines() >= 5 + 1 + 2:
             # extended keys (modifyOtherKeys 1), as Claude Code asks for: tmux then tells Shift+Enter from Enter
             # 확장 키 (modifyOtherKeys 1). Claude Code 처럼 요청한다: 그래야 tmux 가 Shift+Enter 를 Enter 와 구별해 보낸다
             sys.__stdout__.write("\x1b[>4;1m")
             self.on = True
+            # also when it ends past the with block (an exit from a thread, a signal outside the loop); once only
+            # with 블록 밖에서 끝날 때도 (스레드의 exit, 루프 밖의 신호). 한 번만 한다
+            import atexit
+            atexit.register(self.__exit__)
             self.clear()
             # the mouse wheel over this pane comes here, not to tmux's copy mode (share/hivemux.tmux): there the whole
             # pane went up and the prompt with it, while Claude Code (full screen) scrolls above its prompt
@@ -1487,7 +1537,7 @@ class Pinned:
         그것을 지우면 조각이 출력에 남았다: 맨 위에 그려진 입력창, 줄 사이의 스피너 조각 ("3 6 9 24")"""
         self.rewrap()
         rows = self.lines()
-        room = rows - (5 + max(self.INPUT, min(self.want(), max(self.INPUT, rows // 2 - 5))))
+        room = rows - (5 + max(self.least(), min(self.want(), self.most())))
         w, tail, left = cols(), [], room
         for ln in reversed(self.past):
             left -= max(1, -(-vis(ln) // w))
@@ -1619,7 +1669,13 @@ async def run(argv):
           "switch": False, "img": 0, "pasted": {}, "ctx": 0, "ctx_first": 0, "diet": "", "diet_before": 0,
           "diet_start": False, "next": None, "clear": False, "asked": [], "shown": [], "client": None,
           "verb": DOING[0], "tokens": {}, "interrupted": False, "model": model_name(model[0]),
-          "bash": False, "bash_ctx": [], "pastes": {}, "sel": 0, "menu_for": None, "flash": ("", 0.0), "cc_at": 0.0}
+          "bash": False, "bash_ctx": [], "pastes": {}, "sel": 0, "menu_for": None, "flash": ("", 0.0), "cc_at": 0.0,
+          # background work running now (shells, subagents): task id -> (type, what it does)
+          # 지금 도는 배경 작업 (셸, 서브에이전트): 작업 id -> (종류, 하는 일)
+          "bg": {}, "bgm": False, "bgsel": "", "bgrow": 0,
+          # a reconnect put off until idle (/rename, /effort); a diet's ask to wrap up background work: (when, times)
+          # 쉴 때까지 미룬 다시 연결 (/rename, /effort). 다이어트가 배경 작업을 마무리하라고 한 것: (언제, 몇 번)
+          "again": False, "wrap": (0.0, 0), "wrap_ask": False}
 
     pin = Pinned()
     tx = Transcript(pin.out, cwd)
@@ -1631,9 +1687,29 @@ async def run(argv):
     def begin():
         st.update(busy=True, t0=time.time(), doing="", verb=random.choice(DOING), tokens={}, interrupted=False)
 
+    def idle():
+        """No turn and no background work. A new connection is a new CLI process and the work the old one started
+        ends with it, so whatever connects again (a diet, /rename, /effort, back to Claude Code, another key) waits
+        for this
+        턴도 배경 작업도 없다. 새 연결은 새 CLI 프로세스이고 옛 것이 띄운 일은 함께 끝난다. 그래서 다시 연결하는
+        것 (다이어트, /rename, /effort, Claude Code 로 돌아가기, 다른 키) 은 모두 이때를 기다린다"""
+        return not st["busy"] and not st["bg"]
+
+    def soon(coro, what):
+        """coro run on its own; a failure shown in the mode row. Left alone, asyncio printed "Task exception was never
+        retrieved" with a traceback over the pinned prompt
+        coro 를 따로 돌린다. 실패하면 모드 줄에 보인다. 그냥 두면 asyncio 가 "Task exception was never retrieved" 와
+        트레이스백을 고정한 입력창 위에 찍었다"""
+        async def run_it():
+            try:
+                await coro
+            except Exception as e:
+                flash(tr(f"{what} 실패: {clip(str(e), 80)}", f"{what} failed: {clip(str(e), 80)}"))
+        return asyncio.ensure_future(run_it())
+
     def interrupt():
         st["interrupted"] = True
-        asyncio.ensure_future(st["client"].interrupt())
+        soon(st["client"].interrupt(), tr("멈추기", "Interrupt"))
         tx.reply(f"{RED}Interrupted{GRAY} · What should Claude do instead?{RST}")
 
     def banner():
@@ -1697,6 +1773,11 @@ async def run(argv):
         w, rows = cols(), []
         for i, (kind, c, d) in enumerate(shown, start):
             name = ("@" if kind == "file" else "") + c
+            # one row per item: a description with a line break (a skill's, e.g. claude-api) took two, the pinned
+            # prompt grew past its rows and pushed the screen up, leaving the old menu behind
+            # 항목마다 한 줄: 줄바꿈이 든 설명 (스킬의 것, 예: claude-api) 은 두 줄을 차지해, 고정된 입력창이 제 줄 수를
+            # 넘어 화면을 밀어 올리고 이전 목록이 잔상으로 남았다
+            d = " ".join(d.split())
             line = f"{'❯' if i == sel else ' '} {name}" + " " * max(2, nw - vis(name)) + d
             rows.append(f"  {CODE if i == sel else GRAY}{fit(line, w - 3)}{RST}")
         return rows
@@ -1895,8 +1976,28 @@ async def run(argv):
                     WHEEL[0](n)
             return data
 
-        feed = Vt100Parser.feed
-        Vt100Parser.feed = lambda self, data: feed(self, modkey.sub(plain, reports.sub("", wheel(data))))
+        # a sequence cut between two reads (a fast paste, a slow link) is held until the rest comes: the filters above
+        # see one read at a time, and its halves were typed as "[27;5;9" and "9~". Held at most until prompt_toolkit's
+        # flush after each read (ttimeoutlen), so Alt+[ alone still arrives
+        # 두 번 읽은 사이에 잘린 시퀀스 (빠른 붙여넣기, 느린 연결) 는 나머지가 올 때까지 잡아 둔다: 위 필터는 한 번
+        # 읽은 것만 보아, 그 반쪽들이 "[27;5;9" 와 "9~" 로 쳐졌다. 매번 읽은 뒤 prompt_toolkit 이 비울 때
+        # (ttimeoutlen) 까지만 잡는다. 그래서 Alt+[ 하나도 그대로 간다
+        cut = re.compile(r"\x1b\[[0-9;:?<>=$]*$|\x1b[\]P][^\x07\x1b]*\x1b?$|\x1b\[<[0-9;]*$")
+
+        def fed(self, data):
+            data = getattr(self, "_hm_held", "") + data
+            m = cut.search(data)
+            self._hm_held = m.group(0) if m else ""
+            feed(self, modkey.sub(plain, reports.sub("", wheel(data[:m.start()] if m else data))))
+
+        def flushed(self):
+            held, self._hm_held = getattr(self, "_hm_held", ""), ""
+            if held:
+                feed(self, modkey.sub(plain, reports.sub("", wheel(held))))
+            flush(self)
+
+        feed, flush = Vt100Parser.feed, Vt100Parser.flush
+        Vt100Parser.feed, Vt100Parser.flush = fed, flushed
         Vt100Parser._hm_reports = True
 
     @keys.add("escape", "enter")
@@ -1930,9 +2031,153 @@ async def run(argv):
             st["cc_at"] = time.time()
             flash("Press Ctrl-C again to exit")
 
+    # ── ↓ to manage: the background work listed above the prompt, as in Claude Code: look at what one printed, stop
+    # one. Down on an empty prompt opens it; typing, Esc, or the work all ending closes it
+    # ── ↓ 로 관리: 입력창 위에 배경 작업 목록 (Claude Code 처럼): 찍은 것 보기, 멈추기. 빈 입력창에서 ↓ 로 열고,
+    # 입력하거나 Esc 를 누르거나 작업이 다 끝나면 닫힌다
+    def bg_on():
+        if st["bgm"] and (not st["bg"] or session.default_buffer.text):
+            st["bgm"] = False
+        return st["bgm"]
+
+    bg_menu = Condition(bg_on)
+
+    def bg_list():
+        return sorted(st["bg"].items(), key=lambda kv: kv[1][2])
+
+    def bg_sel():
+        """The row of the chosen task, kept by its id: the list changes under the menu as work starts and ends, and a
+        row number then pointed at another task or past the end
+        고른 작업의 줄. 작업 id 로 지킨다: 일이 시작하고 끝나며 목록이 메뉴 밑에서 바뀌어, 줄 번호는 다른 작업이나
+        목록 끝 너머를 가리켰다"""
+        ids = [tid for tid, _ in bg_list()]
+        if not ids:
+            return -1
+        if st["bgsel"] not in ids:
+            st["bgsel"] = ids[min(st.get("bgrow", 0), len(ids) - 1)]
+        st["bgrow"] = ids.index(st["bgsel"])
+        return st["bgrow"]
+
+    def bg_move(step):
+        ids = [tid for tid, _ in bg_list()]
+        if ids:
+            st["bgsel"] = ids[(bg_sel() + step) % len(ids)]
+
+    def bg_chosen():
+        """(id, (type, what, since)) of the chosen task, or None when it is gone / 고른 작업, 없어졌으면 None"""
+        i = bg_sel()
+        return bg_list()[i] if i >= 0 else None
+
+    def bg_rows(room):
+        tasks = bg_list()
+        sel = bg_sel()
+        n = max(1, room - 1)
+        start = max(0, sel - n + 1)
+        w, rows = cols(), []
+        for i, (tid, (kind, what, at)) in enumerate(tasks[start:start + n], start):
+            name = tr("셸", "shell") if kind == "local_bash" else tr("에이전트", "agent") if kind in ("local_agent", "local_workflow") else kind or "task"
+            line = f"{'❯' if i == sel else ' '} {name}{' ' * max(1, 9 - vis(name))} {what or tid}  {GRAY if i != sel else ''}· {took(time.time() - at)}"
+            rows.append(f"  {CODE if i == sel else GRAY}{fit(line, w - 3)}{RST}")
+        rows.append(f"  {GRAY}" + fit(tr("↑↓ 고르기 · Enter 출력 보기 · x 멈추기 · Esc 닫기",
+                                         "↑↓ to select · Enter to view output · x to stop · Esc to close"), w - 3) + RST)
+        return rows
+
+    def bg_output(tid):
+        """What the task printed: the CLI keeps it in <tmp>/claude-<uid>/<project>/<session>/tasks/<id>.output
+        작업이 찍은 것: CLI 가 <tmp>/claude-<uid>/<프로젝트>/<세션>/tasks/<id>.output 에 둔다"""
+        roots = {os.environ.get("CLAUDE_CODE_TMPDIR") or "", "/tmp", "/private/tmp", os.environ.get("TMPDIR") or ""}
+        hits = [f for r in roots if r for f in glob.glob(os.path.join(r, f"claude-{os.getuid()}", "*", "*", "tasks", f"{tid}.output"))]
+        return max(hits, key=os.path.getmtime) if hits else ""
+
+    @keys.add("down", filter=Condition(lambda: bool(st["bg"]) and not st["bgm"] and not session.default_buffer.text
+                                       and not st["bash"]))
+    def _(event):
+        st["bgm"], st["bgsel"], st["bgrow"] = True, "", 0
+
+    @keys.add("up", filter=bg_menu)
+    def _(event):
+        bg_move(-1)
+
+    @keys.add("down", filter=bg_menu)
+    def _(event):
+        bg_move(1)
+
+    @keys.add("escape", filter=bg_menu)
+    def _(event):
+        st["bgm"] = False
+
+    @keys.add("enter", filter=bg_menu)
+    def _(event):
+        # the last lines it printed, above the prompt; the whole of it stays in the file named
+        # 마지막으로 찍은 줄들을 입력창 위에. 전체는 적힌 파일에 있다
+        chosen = bg_chosen()
+        if not chosen:
+            return
+        tid, (kind, what, at) = chosen
+        f, lines = bg_output(tid), []
+        if f:
+            try:
+                with open(f, "rb") as fh:
+                    fh.seek(max(0, os.path.getsize(f) - 64 * 1024))
+                    text = fh.read().decode("utf-8", "replace")
+                lines = [ANSI_RE.sub("", ln).rstrip() for ln in clean(text).split("\n")][-15:]
+            except OSError:
+                pass
+        w = cols()
+        head = f"{BOLD}{what or tid}{RST}{GRAY} · {took(time.time() - at)}"
+        body = [f"{GRAY}{fit(ln, w - 8)}{RST}" for ln in lines] or [GRAY + tr("아직 찍은 것이 없습니다", "nothing printed yet") + RST]
+        if f:
+            body.append(f"{GRAY}{fit(f, w - 8)}{RST}")
+        tx.note("", f"{GRAY}⏺{RST} {fit(head, w - 4)}{RST}")
+        tx.reply(*body)
+
+    @keys.add("x", filter=bg_menu)
+    def _(event):
+        chosen = bg_chosen()
+        if not chosen:
+            return
+        tid, (kind, what, at) = chosen
+        if st["client"]:
+            soon(st["client"].stop_task(tid), tr("작업 멈추기", "Stopping the task"))
+            flash(tr(f"멈추는 중: {what or tid}", f"Stopping: {what or tid}"))
+
     def mode():
         return {"auto": f"{MODE}⏵⏵ auto mode on", "bypassPermissions": f"{RED}⏵⏵ bypass permissions on",
                 "acceptEdits": "\x1b[38;5;177m⏵⏵ accept edits on", "plan": "\x1b[38;5;73m⏸ plan mode on"}.get(perm, "")
+
+    def track_bg(kind, d):
+        """The background work, for the mode row: background_tasks_changed carries the whole set each time it changes
+        (what Claude Code's own row reads); an end can come alone, as a notification or a terminal status. Hidden
+        ones (ambient) and ones the turn waits on in the foreground (awaited) are not background work to show
+        모드 줄에 보일 배경 작업: background_tasks_changed 는 바뀔 때마다 전체를 싣는다 (Claude Code 의 줄이 읽는 것). 끝남은
+        알림이나 끝 상태로 따로 올 수도 있다. 숨은 것 (ambient) 과 턴이 앞에서 기다리는 것 (awaited) 은 보일 배경 작업이 아니다"""
+        if kind == "background_tasks_changed":
+            # (type, what it does, since when): the time kept from when it was first seen / (종류, 하는 일, 언제부터): 처음 본 때를 지킨다
+            old = st["bg"]
+            st["bg"] = {t["task_id"]: (t.get("task_type") or t.get("type") or "", " ".join(str(t.get("description") or "").split()),
+                                       old[t["task_id"]][2] if t["task_id"] in old else time.time())
+                        for t in d.get("tasks") or [] if isinstance(t, dict) and t.get("task_id")
+                        and not t.get("ambient") and not t.get("awaited")}
+        elif kind == "task_notification" or (d.get("patch") or {}).get("status") in ("completed", "failed", "stopped", "killed"):
+            st["bg"].pop(d.get("task_id"), None)
+
+    def bg_part():
+        # "1 shell" when only shells run, else "2 background tasks", as Claude Code says it; then the first one's
+        # description, so what it waits on is seen without the sidebar
+        # 셸만 돌면 "셸 1개", 아니면 "배경 작업 2개" (Claude Code 처럼). 그다음 첫 작업의 설명: 무엇을 기다리는지 사이드바 없이 보인다
+        n = len(st["bg"])
+        if not n:
+            return ""
+        kinds = [v[0] for v in st["bg"].values()]
+        if all(k == "local_bash" for k in kinds):
+            label = tr(f"셸 {n}개", f"{n} shell" + ("s" if n > 1 else ""))
+        else:
+            label = tr(f"배경 작업 {n}개", f"{n} background task" + ("s" if n > 1 else ""))
+        what = next((v[1] for v in st["bg"].values() if v[1]), "")
+        hint = "" if session.default_buffer.text else f"{GRAY} · " + tr("↓ 로 관리", "↓ to manage")
+        # the hint before the description, so a narrow row cuts the description, not the hint
+        # 안내를 설명 앞에: 좁은 줄은 안내가 아니라 설명을 자른다
+        return f"{TEAL}{label}" + hint + (f"{GRAY} · {fit(what, 40)}" if what else "")
 
     def toolbar():
         # the rule under the prompt and the mode's row: the mode, then what this terminal runs on and has cost
@@ -1947,7 +2192,8 @@ async def run(argv):
         elif st["bash"]:
             s = f"{PINK}! for bash mode{GRAY} · " + tr("이 폴더에서 셸 명령을 돌립니다", "runs a shell command in this folder")
         else:
-            parts = ([mode()] if mode() else []) + [f"{GRAY}API · {st['model'] or tr('기본 모델', 'default model')}"]
+            parts = ([mode()] if mode() else []) + ([bg_part()] if st["bg"] else []) \
+                + [f"{GRAY}API · {st['model'] or tr('기본 모델', 'default model')}"]
             if st["ctx"]:
                 parts.append(f"{GRAY}{st['ctx'] // 1000}K")
             parts.append(f"{GRAY}${st['total']:.2f}")
@@ -1968,7 +2214,9 @@ async def run(argv):
         w = cols()
         room = pin.N - 3 - pin.shown()
         items = menu_items()
-        if items:
+        if bg_on():
+            rows = bg_rows(room)
+        elif items:
             rows = menu_rows(items, room)
         else:
             rows = []
@@ -2061,26 +2309,45 @@ async def run(argv):
 
         o, e = await anyio.to_thread.run_sync(go)
         o, e = o.rstrip(), e.rstrip()
-        ls = [f"{GRAY}{fit(x, cols() - 6)}{RST}" for x in o.splitlines()] + [f"{RED}{fit(x, cols() - 6)}{RST}" for x in e.splitlines()]
+        ls = [f"{GRAY}{fit(x, cols() - 6)}{RST}" for x in clean(o).splitlines()] + [f"{RED}{fit(x, cols() - 6)}{RST}" for x in clean(e).splitlines()]
         tx.reply(*(ls[:10] + ([f"{GRAY}… +{len(ls) - 10} lines{RST}"] if len(ls) > 10 else [])) if ls else f"{GRAY}(No content){RST}")
         st["bash_ctx"].append(f"<bash-input>{cmd}</bash-input>\n<bash-stdout>{clip(o, 30000)}</bash-stdout>"
                               f"<bash-stderr>{clip(e, 10000)}</bash-stderr>")
 
     async def reader(client):
+        # an end without an error is a break as well: the stream ends only when the CLI process does (a close of ours
+        # cancels this task instead). Before, the prompt then stayed up with nothing behind it
+        # 오류 없이 끝나도 끊김이다: 흐름은 CLI 프로세스가 끝날 때만 끝난다 (우리가 닫으면 이 작업이 취소된다).
+        # 예전에는 그때 뒤에 아무것도 없는 입력창이 그대로 남았다
         try:
             await read_all(client)
+            why = tr("Claude 프로세스가 끝났습니다", "the Claude process ended")
         except Exception as e:
-            # the stream broke: connect again on the same conversation, not die
-            # 흐름이 끊겼다: 죽지 않고 같은 대화로 다시 연결한다
-            tx.system(tr(f"연결이 끊겼습니다 ({clip(str(e), 120)}). 같은 대화로 다시 연결합니다…",
-                         f"The connection broke ({clip(str(e), 120)}). Connecting again on the same conversation…"), RED)
-            resume[0] = st.get("sdk_sid") or sdk_session(sid)
-            if st["busy"] and not st["next"]:
-                # to Claude: English, whatever the screen's language (bin/hivemux-team ai) / Claude 에게: 화면 언어와 상관없이 영어
-                st["next"] = ("The connection broke before your last answer reached me. Go on if work is left; if it was done, give that answer again in short.")
-            st["clear"] = True
+            why = clip(str(e), 120) or type(e).__name__
+        if st["clear"] or st["done"] or st["back"] or st["switch"]:
+            return
+        # three breaks within a minute: something that a reconnect does not mend (it would loop); end here
+        # 1분 안에 세 번 끊김: 다시 연결해도 낫지 않는 것이다 (끝없이 돈다). 여기서 끝낸다
+        now = time.time()
+        st["breaks"] = [t for t in st.get("breaks", []) if now - t < 60] + [now]
+        if len(st["breaks"]) >= 3:
+            tx.system(tr(f"연결이 계속 끊깁니다 ({why}). API 터미널을 끝냅니다. 다시 열면 같은 대화를 이어 갑니다.",
+                         f"The connection keeps breaking ({why}). Ending the API terminal; open it again to go on with the same conversation."), RED)
+            st["done"] = True
             if session.app.is_running:
                 session.app.exit(result="")
+            return
+        # the stream broke: connect again on the same conversation, not die
+        # 흐름이 끊겼다: 죽지 않고 같은 대화로 다시 연결한다
+        tx.system(tr(f"연결이 끊겼습니다 ({why}). 같은 대화로 다시 연결합니다…",
+                     f"The connection broke ({why}). Connecting again on the same conversation…"), RED)
+        resume[0] = st.get("sdk_sid") or sdk_session(sid)
+        if st["busy"] and not st["next"]:
+            # to Claude: English, whatever the screen's language (bin/hivemux-team ai) / Claude 에게: 화면 언어와 상관없이 영어
+            st["next"] = ("The connection broke before your last answer reached me. Go on if work is left; if it was done, give that answer again in short.")
+        st["clear"] = True
+        if session.app.is_running:
+            session.app.exit(result="")
 
     async def read_all(client):
         async for m in client.receive_messages():
@@ -2101,6 +2368,8 @@ async def run(argv):
                     st["model"] = model_name(m.data["model"])
                 elif m.subtype == "compact_boundary":
                     tx.note("", f"{GRAY}✻ Conversation compacted{RST}")
+                elif m.subtype in ("background_tasks_changed", "task_notification", "task_updated"):
+                    track_bg(m.subtype, m.data or {})
                 continue
             if isinstance(m, AssistantMessage) and not st["busy"]:
                 # what was sent during the last turn (after Esc, say) runs as a turn of its own
@@ -2173,6 +2442,20 @@ async def run(argv):
         if pane and st["ctx"]:
             tmux("set", "-p", "-t", pane, "@claude_ctx", str(st["ctx"]))
             tmux("set", "-p", "-t", pane, "@claude_ctx_at", str(int(time.time())))
+        # a team role: did it open a question to the user in this turn (questions.md)? Every turn, before any return,
+        # so the mark follows what is open (bin/hivemux-team new_questions). Outside a team there is no such file,
+        # and the answer's wording is not guessed at: only a window being read holds a diet there
+        # 팀 역할: 이 턴에 사용자에게 질문을 열었나 (questions.md)? 턴마다, 어느 return 보다 먼저: 표시가 열린 것을
+        # 따라간다 (bin/hivemux-team new_questions). 팀 밖에는 그 파일이 없고 답의 말투로 짐작하지 않는다: 거기서는
+        # 읽는 중인 창만 다이어트를 미룬다
+        asked = False
+        if pane:
+            try:
+                t = team_module()
+                found = t.role_of(pane)
+                asked = bool(found) and t.new_questions(pane, found[1], found[2], found[3])
+            except Exception:
+                pass
         if st["diet"] == "notes":       # notes written: start fresh / 노트를 썼다: 새로 시작
             st["diet"], st["clear"] = "fresh", True
             if session.app.is_running:
@@ -2190,17 +2473,18 @@ async def run(argv):
         if st["diet"] or not plan or st["ctx"] < plan["line"]:
             return
         try:
-            t = team_module()
-            asks, held = t.asks_user(last), t.watched(pane) if pane else False
+            held = team_module().watched(pane) if pane else False
         except Exception:
-            asks, held = False, False
-        # an answer that asks the user something, or a window being read, waits until they look away, unless past half
-        # again the line; the answer is then shown again after the fresh start (bin/hivemux-team on_stop)
-        # 사용자에게 묻는 답이나 읽는 중인 창은 다른 데를 볼 때까지 기다린다. 기준의 1.5배를 넘으면 그래도 한다. 그 답은
-        # 새로 시작한 뒤 다시 보여 준다 (bin/hivemux-team on_stop)
+            held = False
+        # a window being read waits until they look away, unless past half again the line. The answer is kept for the
+        # fresh start to point to when it opened a question (asked) or a diet goes ahead while it is read (over); the
+        # lines above stay on this screen either way (a fresh start here does not clear it)
+        # 읽는 중인 창은 다른 데를 볼 때까지 기다린다. 기준의 1.5배를 넘으면 그래도 한다. 질문을 연 답 (asked) 이나
+        # 읽는 중에 다이어트를 하는 답 (over) 은 새로 시작할 때 알려 주게 남긴다. 위의 줄은 어느 쪽이든 이 화면에 남는다
+        # (여기서 새로 시작해도 화면을 지우지 않는다)
         over = held and st["ctx"] >= plan["line"] * 1.5
         last_md = os.path.join(HANDOFF, f"{sid or 'new'}.last.md")
-        if asks or over:
+        if asked or over:
             os.makedirs(HANDOFF, exist_ok=True)
             with open(last_md, "w", encoding="utf-8") as f:
                 f.write(last)
@@ -2229,23 +2513,59 @@ async def run(argv):
                     held = st["diet"] == "pending" and pane and team_module().watched(pane)
                 except Exception:
                     held = False
+                if not held and st["bg"]:
+                    # background work left: asked to wrap it up, once more after a while, then it waits (a server
+                    # kept in a background shell would have it asked forever), as for Claude Code (bin/hivemux-team wrap_up)
+                    # 배경 작업이 남았다: 마무리하라고 하고, 얼마 뒤 한 번 더, 그 뒤로는 기다린다 (배경 셸에 둔 서버가
+                    # 있으면 끝없이 듣게 된다). Claude Code 와 같다 (bin/hivemux-team wrap_up)
+                    at, times = st["wrap"]
+                    t = team_module()
+                    if times < t.WRAP_ASKS and (not times or time.time() - at >= t.WRAP_AGAIN):
+                        st["wrap"], st["wrap_ask"] = (time.time(), times + 1), True
+                        if session.app.is_running:
+                            session.app.exit(result="")
+                    continue
                 if not held:
                     st["diet_start"] = True
                     if session.app.is_running:
                         session.app.exit(result="")
                     continue
+            if not idle():
+                continue                # all below connects again / 아래는 모두 다시 연결한다
+            if st["again"]:
+                st["again"] = False
+                same_again()
+                if session.app.is_running:
+                    session.app.exit(result="")
+                continue
             # the subscription back: Claude Code. The project set to another API key: start again on it (each
             # tick: the one who changed it is waiting for it)
             # 구독이 돌아옴: Claude Code 로. 프로젝트가 다른 API 키로 바뀜: 그 키로 다시 시작 (매번: 바꾼 사람이 기다린다)
-            moving = moving_to()
+            # an error there (a half-written account file, say) is shown and tried again, not the end of the terminal:
+            # it ended the task group and with it the conversation
+            # 거기서 난 오류 (반쯤 쓴 계정 파일 등) 는 보여 주고 다시 해 본다. 터미널을 끝내지 않는다: 작업 그룹과
+            # 함께 대화가 끝났다
+            try:
+                moving = moving_to()
+            except Exception as e:
+                if tick % 60 == 1:      # every 5 minutes, not every tick / 매번이 아니라 5분마다
+                    flash(tr(f"계정 확인 실패: {clip(str(e), 80)}", f"Account check failed: {clip(str(e), 80)}"))
+                continue
             if moving:
                 st[moving] = True
                 if session.app.is_running:
                     session.app.exit(result="")
                 return
 
+    async def diet_wrap(client):
+        st["wrap_ask"] = False
+        t = team_module()
+        tx.system(tr(f"다이어트: 대화가 {st['ctx'] // 1000}K 토큰인데 배경 작업이 돌고 있어 먼저 마무리하라고 합니다",
+                     f"Diet: the conversation is {st['ctx'] // 1000}K tokens but background work is running; asking to wrap it up first"))
+        await send(client, t.wrap_ask(st["ctx"], again=st["wrap"][1] > 1))
+
     async def diet_notes(client):
-        st["diet_start"] = False
+        st["diet_start"], st["wrap"] = False, (0.0, 0)
         plan = diet_plan(pane, sid)
         if not plan:
             st["diet"] = ""
@@ -2276,6 +2596,15 @@ async def run(argv):
                         "Do not catch up on everything first: find and read only the lines the next step needs. If nothing is left, wait. "
                         + team_module().talk_line())
         tx.note("", f"{GRAY}✻ " + tr("새 대화로 시작합니다 (노트를 읽고 이어 갑니다)", "Starting a fresh conversation (it reads the notes and goes on)") + RST)
+
+    def again_when_idle():
+        """same_again now, or once the background work is over (watch_back): True when put off
+        지금 same_again, 아니면 배경 작업이 끝난 뒤 (watch_back): 미뤘으면 True"""
+        if idle():
+            same_again()
+            return False
+        st["again"] = True
+        return True
 
     def same_again():
         """Connect again on the same conversation. With nothing said yet it has no transcript and a resume dies ("No
@@ -2316,8 +2645,9 @@ async def run(argv):
                 # the SDK takes the effort at the start only: connect again on the same conversation
                 # SDK 는 effort 를 시작할 때만 받는다: 같은 대화로 다시 연결한다
                 effort[0] = arg
-                same_again()
-                tx.reply(f"Set effort level to {BOLD}{arg}{RST}" + GRAY + tr(" (같은 대화로 다시 연결합니다)", " (connecting again on the same conversation)") + RST)
+                later = again_when_idle()
+                tx.reply(f"Set effort level to {BOLD}{arg}{RST}" + GRAY + (tr(" (배경 작업이 끝나면 같은 대화로 다시 연결합니다)", " (connecting again on the same conversation once the background work is over)") if later else
+                                                                           tr(" (같은 대화로 다시 연결합니다)", " (connecting again on the same conversation)")) + RST)
             else:
                 tx.reply(f"{GRAY}Effort: {effort[0] or tr('기본', 'default')} · /effort low|medium|high|xhigh|max{RST}")
         elif cmd == "/back":
@@ -2361,8 +2691,8 @@ async def run(argv):
                                                    ensure_ascii=False) + "\n")
                         except OSError:
                             pass
-                same_again()
-                tx.reply(f"Session renamed to: {BOLD}{name}{RST}")
+                later = again_when_idle()
+                tx.reply(f"Session renamed to: {BOLD}{name}{RST}" + (GRAY + tr(" (Claude 는 배경 작업이 끝난 뒤 새 이름을 받습니다)", " (Claude takes the new name once the background work is over)") + RST if later else ""))
         elif cmd in ("/exit", "/quit"):
             st["done"] = True
         elif cmd == "/clear":
@@ -2425,6 +2755,9 @@ async def run(argv):
             async with ClaudeSDKClient(options=options()) as client:
                 st["conn_cost"] = 0.0
                 st["client"] = client
+                # a new connection is a new CLI process: the last one's background work ended with it
+                # 새 연결은 새 CLI 프로세스다: 이전 것의 배경 작업은 함께 끝났다
+                st["bg"] = {}
                 try:
                     # ours, then the SDK's own (its slash commands, skills, the project's commands), with what they do
                     # 우리 것, 그다음 SDK 의 것 (슬래시 명령, 스킬, 프로젝트 명령) 과 그 설명
@@ -2448,7 +2781,9 @@ async def run(argv):
                         tx.user(text)
                         await send(client, text)
                     while not st["back"] and not st["done"] and not st["clear"] and not st["switch"]:
-                        if st["diet_start"]:
+                        if st["wrap_ask"]:
+                            await diet_wrap(client)
+                        elif st["diet_start"]:
                             await diet_notes(client)
                         if pin.on:
                             # each prompt starts on the pinned rows, wherever a break or a reconnect left the cursor
@@ -2474,8 +2809,15 @@ async def run(argv):
                         tx.user(text)
                         # a command is one word after the slash; "/Users/…/a.png" is a path / 명령은 / 뒤 한 단어. 경로는 아니다
                         is_cmd = bool(re.match(r"/[\w:.-]+(\s|$)", text.strip()))
-                        if is_cmd and await slash(client, text):
-                            continue
+                        if is_cmd:
+                            # a command that fails says so, not ends the terminal / 실패한 명령은 그렇다고 말한다. 터미널을 끝내지 않는다
+                            try:
+                                done = await slash(client, text)
+                            except Exception as e:
+                                tx.reply(f"{RED}{text.split()[0]}: {clip(str(e), 200) or type(e).__name__}{RST}")
+                                continue
+                            if done:
+                                continue
                         if is_cmd and len(descs) > len(commands()) and text.split()[0] not in descs:
                             tx.reply(f"{GRAY}Unknown slash command: {text.split()[0]} (/help){RST}")
                             continue
@@ -2483,7 +2825,17 @@ async def run(argv):
                         # (its credit may be gone), but carried to where it goes
                         # 계정이 바뀌었는데 아직 옮기지 않았다 (쉬는 동안에만 옮긴다): 옛 계정 (크레딧이 떨어졌을 수
                         # 있다) 으로 보내지 않고 옮겨 갈 곳으로 가져간다
-                        moving = moving_to()
+                        try:
+                            moving = moving_to()
+                        except Exception as e:      # sent where it is / 지금 있는 곳으로 보낸다
+                            moving = ""
+                            flash(tr(f"계정 확인 실패: {clip(str(e), 80)}", f"Account check failed: {clip(str(e), 80)}"))
+                        # back to Claude Code waits for the background work; another key does not (this one's credit
+                        # may be gone)
+                        # Claude Code 로 돌아가기는 배경 작업을 기다린다. 다른 키로는 기다리지 않는다 (이 키의 크레딧이
+                        # 떨어졌을 수 있다)
+                        if moving == "back" and st["bg"]:
+                            moving = ""
                         if moving:
                             for mark, data in st["pastes"].items():
                                 text = text.replace(mark, data)
@@ -2558,6 +2910,17 @@ def main(argv):
     import anyio
     if {"-p", "--print"} & set(parse(argv)[1]):     # asked once, not a terminal / 한 번 묻기: 터미널이 아니다
         sys.exit(anyio.run(print_once, argv))
+    # a closed pane (SIGHUP) or a kill (SIGTERM) ends it as an exit does, so Pinned.__exit__ puts the terminal back
+    # (scroll region, extended keys) and takes @hivemux-sdk-wheel off the pane: left on, the wheel went nowhere there
+    # 닫힌 칸 (SIGHUP) 이나 kill (SIGTERM) 도 exit 처럼 끝낸다. 그래야 Pinned.__exit__ 가 터미널 (스크롤 영역, 확장 키)
+    # 을 되돌리고 칸의 @hivemux-sdk-wheel 을 지운다. 남으면 그 칸에서 휠이 아무 데도 가지 않았다
+    import signal
+
+    def ended(sig, frame):
+        raise SystemExit(128 + sig)
+
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, ended)
     try:
         anyio.run(run, argv)
     except KeyboardInterrupt:

@@ -11,4 +11,5 @@ if [ -n "$existing" ]; then
 fi
 spawn=same-dir
 git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1 && spawn=worktree
-"$TMUX_BIN" new-window -c "$dir" -n "$name" "claude remote-control --spawn $spawn; echo; echo 'remote-control exited. Enter to close.'; read"
+# a # in the name doubled: tmux reads it as a format / 이름의 # 은 두 번: tmux 가 형식으로 읽는다
+"$TMUX_BIN" new-window -c "$dir" -n "${name//#/##}" "claude remote-control --spawn $spawn; echo; echo 'remote-control exited. Enter to close.'; read"

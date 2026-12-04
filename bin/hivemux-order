@@ -6,6 +6,8 @@
                                  작업 칸 SRC 를 DST 자리로 옮긴다 (같은 프로젝트 안)
   hivemux-order group SRC DST    move project SRC to where project DST is
                                  프로젝트 SRC 를 DST 자리로 옮긴다
+  hivemux-order rename OLD NEW   a project was renamed: it keeps its place (bin/hivemux-rename-project)
+                                 프로젝트 이름이 바뀌었다: 자리를 지킨다 (bin/hivemux-rename-project)
   hivemux-order step up|down [PANE]
                                  move the task one step; at the edge of its project, move the project
                                  작업을 한 칸 옮긴다. 프로젝트 끝이면 프로젝트를 옮긴다
@@ -17,7 +19,7 @@ projects not listed come after, by name.
 프로젝트 순서는 $XDG_DATA_HOME/hivemux/session-order 에 (한 줄에 이름 하나) 저장하고,
 목록에 없는 프로젝트는 그 뒤에 이름 순으로 온다.
 """
-import os, shutil, signal, subprocess, sys
+import contextlib, fcntl, os, shutil, signal, subprocess, sys
 
 TMUX = shutil.which("tmux") or "/opt/homebrew/bin/tmux"
 DATA = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "hivemux")
@@ -56,9 +58,19 @@ def tasks():
     return sorted(rows, key=lambda r: (rank[r[1]], int(r[3])))
 
 
+@contextlib.contextmanager
+def order_lock():
+    """Read-modify-write of session-order alone: a drag and a rename at the same time each wrote back what it had read
+    session-order 의 읽고-고쳐-쓰기를 혼자 한다: 끌기와 이름 바꾸기가 겹치면 각자 읽은 것을 다시 써서 하나를 잃었다"""
+    os.makedirs(DATA, exist_ok=True)
+    with open(ORDER + ".lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
 def save_order(names):
     os.makedirs(DATA, exist_ok=True)
-    tmp = ORDER + ".tmp"
+    tmp = f"{ORDER}.{os.getpid()}.tmp"
     with open(tmp, "w") as f:
         f.write("".join(n + "\n" for n in names))
     os.replace(tmp, ORDER)
@@ -114,10 +126,21 @@ def move_group(src, dst):
     names = sort_sessions(set(tmux("list-sessions", "-F", "#{session_name}").splitlines()))
     if src not in names or dst not in names or src == dst:
         return False
-    i, j = names.index(src), names.index(dst)
-    names.pop(i)
-    names.insert(j, src)      # takes the target's place, before it going up, after it going down / 대상 자리로 (위로는 앞, 아래로는 뒤)
-    save_order(names + [n for n in load_order() if n not in names])
+    with order_lock():
+        names = sort_sessions(names)        # read again under the lock / 잠금 안에서 다시 읽는다
+        i, j = names.index(src), names.index(dst)
+        names.pop(i)
+        names.insert(j, src)      # takes the target's place, before it going up, after it going down / 대상 자리로 (위로는 앞, 아래로는 뒤)
+        save_order(names + [n for n in load_order() if n not in names])
+    return True
+
+
+def rename(old, new):
+    with order_lock():
+        names = load_order()
+        if old not in names:
+            return False
+        save_order([new if n == old else n for n in names if n != new])
     return True
 
 
@@ -149,6 +172,8 @@ def main(argv):
         ok = move_card(argv[1], argv[2])
     elif len(argv) >= 3 and argv[0] == "group":
         ok = move_group(argv[1], argv[2])
+    elif len(argv) >= 3 and argv[0] == "rename":
+        ok = rename(argv[1], argv[2])
     elif len(argv) >= 2 and argv[0] == "step" and argv[1] in ("up", "down"):
         pane = argv[2] if len(argv) > 2 else os.environ.get("TMUX_PANE", "")
         ok = step(argv[1], pane)

@@ -19,7 +19,7 @@ t() { "$TMUX_BIN" "$@" 2>/dev/null; }
 HM_BIN="$(cd "$(dirname "$(realpath "$0" 2>/dev/null || echo "$0")")" && pwd)"
 SHELLS='^-?(zsh|bash|fish|sh|dash|tcsh|ksh|login)$'
 
-claude_pid() { ps -ax -o pid=,ppid=,comm= | awk -v p="$1" '$2 == p && $3 ~ /(^|\/)(claude|node)$/ { print $1; exit }'; }
+. "$(dirname "$(realpath "$0" 2>/dev/null || echo "$0")")/hivemux-claude-pid"   # hivemux_claude_pid <pane>
 # the other work panes of its window and work windows of its project (not the sidebar, not the "·" spare)
 # 같은 창의 다른 작업 칸, 같은 프로젝트의 다른 작업 창 (사이드바와 "·" 예비 창은 빼고)
 others_in_window() { t list-panes -t "$1" -F '#{pane_id} #{pane_title}' | awk -v p="$1" '$1 != p && $2 != "hivemux-sidebar"' | wc -l | tr -d ' '; }
@@ -29,7 +29,7 @@ others_in_project() {
 }
 
 close_now() {
-  local pane="$1" pp pid i
+  local pane="$1" pid i
   t display -p -t "$pane" '#{pane_id}' >/dev/null || return 0
   # on purpose: its bee leaves, and nothing brings it back / 직접 닫음: 벌은 퇴사하고, 다시 띄우는 것도 없다
   "$HM_BIN/hivemux-bees" quit "$pane" >/dev/null 2>&1
@@ -39,7 +39,7 @@ close_now() {
   elif [ "$(others_in_project "$pane")" -gt 0 ]; then t kill-window -t "$pane"
   else
     # the project's last window: stop the Claude, keep the shell / 프로젝트의 마지막 창: Claude 만 끄고 셸은 남긴다
-    pp="$(t display -p -t "$pane" '#{pane_pid}')"; pid="$(claude_pid "$pp")"
+    pid="$(hivemux_claude_pid "$pane")"
     [ -n "$pid" ] && kill -TERM "$pid" 2>/dev/null
     for i in $(seq 25); do [[ "$(t display -p -t "$pane" '#{pane_current_command}')" =~ $SHELLS ]] && break; sleep 0.2; done
   fi

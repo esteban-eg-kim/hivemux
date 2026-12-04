@@ -72,6 +72,16 @@ OS = os.path.join(os.path.dirname(os.path.realpath(__file__)), "hivemux-os")   #
 PATH = "PATH=/opt/homebrew/bin:/usr/local/bin:$PATH"
 # HIVEMUX_SSH: another ssh command, e.g. "ssh -F <config>" (used for testing) / 다른 ssh 명령 (시험용)
 SSH = shlex.split(os.environ.get("HIVEMUX_SSH") or "ssh")
+
+
+def posix(script):
+    """The script as one ssh command any login shell there passes on to /bin/sh (fish or csh could not read sh, and
+    ports, Ctrl+V and the office did nothing): each byte an octal escape inside single quotes (bin/hivemux-connect)
+    거기 어떤 로그인 셸이든 /bin/sh 에 넘기는 ssh 명령 하나로 (fish 나 csh 는 sh 를 읽지 못해 포트, Ctrl+V, 사무실이
+    아무것도 하지 않았다): 바이트마다 8진 이스케이프로 작은따옴표 안에 (bin/hivemux-connect)"""
+    return "/bin/sh -c 'eval \"$(printf %b \"" + "".join(f"\\0{b:03o}" for b in script.encode()) + "\")\"'"
+
+
 SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ServerAliveInterval=3", "-o", "ServerAliveCountMax=2", "-o", "ConnectTimeout=10"]
 
 # Runs on the other Mac: "<port> <command>" for every TCP port listened on by a process of its tmux
@@ -100,6 +110,8 @@ tmux set -g @hivemux-rtt-@ME@ "@RTT@"
 tmux set -g @hivemux-rtt "$(tmux show -gqv @hivemux-remote-from | while read -r c m; do v=$(tmux show -gqv "@hivemux-rtt-$m" 2>/dev/null); [ -n "$v" ] && printf ' %s=%s' "$c" "$v"; done) "
 o=$(tmux show -gqv @hivemux-ports-open-@ME@) && [ -n "$o" ] && { tmux set -gu @hivemux-ports-open-@ME@; echo "open $o"; }
 l=$(tmux show -gqv @hivemux-lan-@ME@) && [ -n "$l" ] && { tmux set -gu @hivemux-lan-@ME@; echo "lan $l"; }
+# the list put there is gone (its popup drops one that looks old, after a sleep): put again / 거기 둔 목록이 없다 (잠든 뒤 낡아 보이면 팝업이 지운다): 다시 둔다
+[ -n "$(tmux show -gqv @hivemux-ports-@ME@)" ] || echo gone
 e=$(tmux show -gqv @hivemux-edit-@ME@) && [ -n "$e" ] && { tmux set -gu @hivemux-edit-@ME@; echo "edit $e"; }
 pids=$(ps -A -o pid= -o ppid= | awk -v r="$root" '{ p[$1] = $2 } END { for (k in p) { x = k; n = 0; while (x > 1 && n++ < 64) { if (x == r) { print k; break } x = p[x] } } }' | paste -sd, -)
 # adopted by launchd or init (1), or on Linux often by the user's systemd / launchd 나 init(1), Linux 에서는 흔히 사용자의 systemd 가 넘겨받는다
@@ -115,7 +127,11 @@ cand=$(ps -A -o pid= -o ppid= -o uid= -o comm= | awk -v u="$(id -u)" -v sr="$sr"
 cwds() { if command -v lsof >/dev/null; then lsof -a -d cwd -p "$1" -Fpn 2>/dev/null
   else for p in $(echo "$1" | tr , ' '); do d=$(readlink "/proc/$p/cwd" 2>/dev/null) && printf 'p%s\nn%s\n' "$p" "$d"; done; fi; }
 orph=$([ -n "$cand" ] && cwds "$cand" | awk -v h="$HOME" '/^p/ { p = substr($0, 2) } /^n/ { d = substr($0, 2); if ((index(d, h "/") == 1 && index(d, h "/Library") != 1 && index(d, h "/.") != 1) || d ~ /^\/(private\/)?tmp\//) print p }' | while read -r p; do
-  case "$(ps -ww -o command= -p "$p")" in (*hivemux*) ;; (*) echo "$p";; esac
+  # hivemux's own (the bee office, this list): its programs, not any command with "hivemux" in it (a project
+  # folder named hivemux.dev ran its dev server there, and it was left out)
+  # hivemux 자신 (벌 사무실, 이 목록): 그 프로그램만. 명령에 "hivemux" 가 든 것 모두가 아니다 (hivemux.dev 라는
+  # 프로젝트 폴더에서 돈 개발 서버가 빠졌다)
+  case "$(ps -ww -o command= -p "$p")" in (*/bin/hivemux-*|*/bin/hivemux_*) ;; (*) echo "$p";; esac
 done | paste -sd, -)
 pids=$(printf '%s,%s' "$pids" "$orph" | sed 's/^,*//; s/,*$//')
 [ -n "$pids" ] || exit 0
@@ -249,13 +265,22 @@ def tr(k, e):
 
 
 def free(port):
-    """Nothing listens on localhost:port here (v4 and v6) / 여기 localhost:port 를 아무도 안 쓴다 (v4, v6)"""
+    """Nothing listens on localhost:port here (v4 and v6) / 여기 localhost:port 를 아무도 안 쓴다 (v4, v6)
+    A Mac without IPv6 on loopback (turned off, some VPNs) has no ::1: that family counts as free. Before, making
+    the socket raised and ended the forwarding, or ::1 not being there made every port look taken
+    루프백에 IPv6 가 없는 Mac (꺼 둠, 일부 VPN) 에는 ::1 이 없다: 그 주소 체계는 비었다고 친다. 전에는 소켓을 만들다
+    예외로 포워딩이 끝났거나, ::1 이 없어서 모든 포트가 쓰이는 것으로 보였다"""
+    import errno
     for fam, addr in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
-        s = socket.socket(fam, socket.SOCK_STREAM)
+        try:
+            s = socket.socket(fam, socket.SOCK_STREAM)
+        except OSError:
+            continue                    # no such family here / 이 주소 체계가 없다
         try:
             s.bind((addr, port))
-        except OSError:
-            return False
+        except OSError as e:
+            if e.errno not in (errno.EADDRNOTAVAIL, errno.EAFNOSUPPORT):
+                return False
         finally:
             s.close()
     return True
@@ -275,6 +300,8 @@ class Ports:
         self.rtts, self.slow, self.hinted = [], 0, False   # round trips (ms), polls in a row over SLOW / 왕복 시간, SLOW 넘은 연속 횟수
 
     def ssh(self, *args, timeout=15):
+        if len(args) == 2 and not args[0].startswith("-"):      # <host> <script> (not a -O control) / (-O 제어가 아님)
+            args = (args[0], posix(args[1]))
         try:
             return subprocess.run(SSH + ["-S", self.sock] + SSH_OPTS + list(args), capture_output=True,
                                   text=True, timeout=timeout, stdin=subprocess.DEVNULL)
@@ -524,6 +551,10 @@ class Ports:
             if port == "edit":
                 self.edit(cmd)
                 continue
+            if port == "gone":
+                if self.shared and self.shared[0]:
+                    self.shared = None   # share() puts it there again / share() 가 다시 둔다
+                continue
             if port == "lan":            # p in the other Mac's popup / 상대 Mac 팝업에서 p
                 for x in cmd.split():
                     if x.isdigit():
@@ -665,6 +696,22 @@ class Ports:
         parent = os.getppid()
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
         signal.signal(signal.SIGHUP, lambda *_: sys.exit(0))
+        # one runner a host: two connect windows to the same Mac each forwarded every port (on other local ports),
+        # wrote the same list over each other, and the first to close deleted it under the other. A second one
+        # waits, and takes over when the first ends
+        # 호스트마다 하나만: 같은 Mac 에 연결 창이 둘이면 각자 모든 포트를 (다른 여기 포트로) 이었고, 같은 목록을 서로
+        # 덮어썼고, 먼저 닫힌 쪽이 다른 쪽 밑에서 목록을 지웠다. 둘째는 기다리다가 첫째가 끝나면 넘겨받는다
+        import fcntl
+        os.makedirs(DATA, exist_ok=True)
+        self._lock = open(os.path.join(os.path.dirname(DATA), "ports-" + self.host.replace("/", "_") + ".lock"), "a")
+        while True:
+            try:
+                fcntl.flock(self._lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if os.getppid() != parent:
+                    return
+                time.sleep(POLL)
         threading.Thread(target=self.waiter, daemon=True).start()
         try:
             while os.getppid() == parent:
@@ -689,15 +736,9 @@ def pick(client):
     """The port list popup over a still copy of the screen (like the open-path popup)
     화면을 멈춘 사본 위의 포트 목록 팝업 (경로 열기 팝업처럼)"""
     here = os.path.dirname(os.path.realpath(__file__))
-    pid = subprocess.run(["tmux", "display", "-p", "#{pid}"], capture_output=True, text=True).stdout.strip()
-    pause = "/tmp/hivemux-pause-%d-%s" % (os.getuid(), pid)    # per tmux server / tmux 서버마다
-    open(pause, "w").close()
-    try:
-        subprocess.run([os.path.join(here, "hivemux-modal"), client, "-E", "-w", "76", "-h", "26", "-b", "rounded",
-                        "-T", "#[fg=#e6e9ef,bold] %s " % tr("포트 목록", "Ports"), "-S", "fg=#5aa9ff", "-s", "bg=#1e2128",
-                        shlex.join([os.path.join(here, "hivemux-ports-ui"), client])], stderr=subprocess.DEVNULL)
-    finally:
-        os.unlink(pause)
+    subprocess.run([os.path.join(here, "hivemux-modal"), client, "-E", "-w", "76", "-h", "26", "-b", "rounded",
+                    "-T", "#[fg=#e6e9ef,bold] %s " % tr("포트 목록", "Ports"), "-S", "fg=#5aa9ff", "-s", "bg=#1e2128",
+                    shlex.join([os.path.join(here, "hivemux-ports-ui"), client])], stderr=subprocess.DEVNULL)
 
 
 def listing():

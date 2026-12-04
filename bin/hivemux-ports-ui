@@ -128,7 +128,10 @@ def phone(it):
     """Ask the Mac it is forwarded to to open it on its Wi-Fi too (or close it): picked up within a few seconds
     이어진 Mac 에 그 네트워크에도 열어 달라고 (또는 닫아 달라고) 한다: 몇 초 안에 받는다"""
     if it["mac"]:
-        run([TMUX, "set", "-g", f"@hivemux-lan-{it['mac']}", it["rp"]])
+        # added to the ones not picked up yet (every 3 s): a second p before that replaced the first
+        # 아직 가져가지 않은 것 (3초마다) 에 더한다: 그 전에 p 를 또 누르면 첫째를 덮어썼다
+        opt = f"@hivemux-lan-{it['mac']}"
+        run([TMUX, "set", "-g", opt, " ".join(tmux("show", "-gqv", opt).split() + [str(it["rp"])])])
     else:
         on = set(lan_ports(it["host"])) ^ {it["rp"]}
         os.makedirs(LAN, exist_ok=True)

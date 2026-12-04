@@ -42,7 +42,7 @@ $XDG_DATA_HOME/hivemux/hive/; without swiftc the page opens in the browser.
 창은 작은 네이티브 앱 (share/office/OfficeWindow.swift)으로, swiftc 로 한 번 빌드해
 $XDG_DATA_HOME/hivemux/hive/ 에 둔다. swiftc 가 없으면 브라우저로 연다.
 """
-import functools, glob, hashlib, http.server, json, os, re, shlex, shutil, signal, socket, stat, subprocess, sys, threading, time, urllib.parse, urllib.request
+import functools, glob, hashlib, hmac, http.cookies, http.server, json, os, re, shlex, shutil, signal, socket, stat, subprocess, sys, threading, time, urllib.parse, urllib.request
 
 TMUX = shutil.which("tmux") or "/opt/homebrew/bin/tmux"
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -55,12 +55,39 @@ APP_ICON = os.path.join(os.path.dirname(HERE), "share", "logo", "hivemux-app-ico
 DATA = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "hivemux")
 OFFICE_DIR = os.path.join(DATA, "office")
 PORT_FILE = os.path.join(OFFICE_DIR, "port")
+# the server's secret (0600, kept across restarts so an open page keeps working): the office's pages get it as a
+# cookie, this script's own requests send it as a header; a request without it, or from another origin, may not
+# act / 서버의 비밀 (0600, 다시 시작해도 그대로라 열린 페이지가 계속 된다): 사무실 페이지는 쿠키로, 이 스크립트의
+# 요청은 헤더로 보낸다. 그것이 없거나 다른 출처에서 온 요청은 아무것도 시키지 못한다
+SECRET_FILE = os.path.join(OFFICE_DIR, "secret")
 # this copy's version: a page made by an older server reloads itself once it sees another (after hivemux update)
 # 이 사본의 버전: 예전 서버가 만든 페이지는 다른 버전을 보면 스스로 새로고침한다 (hivemux update 뒤)
 try:
     VERSION = re.search(r'^VERSION="([^"]+)"', open(os.path.join(HERE, "hivemux")).read(), re.M).group(1)
 except (OSError, AttributeError):
     VERSION = ""
+
+
+def secret(make=False):
+    """The server's secret; made once when make / 서버의 비밀. make 면 없을 때 만든다"""
+    try:
+        with open(SECRET_FILE) as f:
+            s = f.read().strip()
+        if s:
+            return s
+    except OSError:
+        pass
+    if not make:
+        return ""
+    os.makedirs(OFFICE_DIR, exist_ok=True)
+    s = os.urandom(32).hex()
+    try:
+        fd = os.open(SECRET_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:             # another server made it just now / 다른 서버가 방금 만들었다
+        return secret()
+    with os.fdopen(fd, "w") as f:
+        f.write(s)
+    return s
 
 
 def update_info():
@@ -629,8 +656,16 @@ def connections():
     return out
 
 
+def posix(script):
+    """The script as one ssh command any login shell there passes on to /bin/sh (fish or csh could not read sh):
+    each byte an octal escape inside single quotes (bin/hivemux-connect)
+    거기 어떤 로그인 셸이든 /bin/sh 에 넘기는 ssh 명령 하나로 (fish 나 csh 는 sh 를 읽지 못했다): 바이트마다 8진
+    이스케이프로 작은따옴표 안에 (bin/hivemux-connect)"""
+    return "/bin/sh -c 'eval \"$(printf %b \"" + "".join(f"\\0{b:03o}" for b in script.encode()) + "\")\"'"
+
+
 def remote_run(sock, host, args, timeout=8):
-    cmd = f"{PATH}; " + REMOTE % " ".join(shlex.quote(a) for a in args)
+    cmd = posix(f"{PATH}; " + REMOTE % " ".join(shlex.quote(a) for a in args))
     try:
         return subprocess.run(SSH + ["-S", sock, "-o", "ControlMaster=no", "-o", "BatchMode=yes", host, cmd],
                               capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
@@ -684,16 +719,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
     remotes = weather = None
     last = time.time()
     nav = None          # (path, time): a page to go to, asked by --team while the window is open / --team 이 연 창에 요청한 페이지
+    secret = ""         # SECRET_FILE's, read by serve() / serve() 가 읽은 SECRET_FILE 의 값
 
     def log_message(self, *a):
         pass
 
-    def send(self, code, body, ctype="application/json"):
+    def send(self, code, body, ctype="application/json", headers=()):
         b = body if isinstance(body, bytes) else body.encode()
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(b)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        for k, v in headers:
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(b)
 
@@ -703,12 +742,42 @@ class Handler(http.server.BaseHTTPRequestHandler):
         port = self.server.server_port
         return self.headers.get("Host") in (f"127.0.0.1:{port}", f"localhost:{port}")
 
+    def trusted(self):
+        """Asked by the office's own pages or by this script, so it may act (answer, ssh, shift, …). Another site's
+        page, or a page Claude made that this server shows (sandboxed: Origin null, Sec-Fetch-Site cross-site), may
+        not, not even with an <img> or a form. A browser sends Origin / Sec-Fetch-Site; one too old for either
+        sends the cookie (SameSite=Strict), and this script the header / 사무실 자신의 페이지나 이 스크립트가 물었다:
+        무언가 시켜도 된다 (답, ssh, 출퇴근 …). 다른 사이트의 페이지나, 이 서버가 보여 주는 Claude 가 만든 페이지
+        (샌드박스: Origin null, Sec-Fetch-Site cross-site) 는 <img> 나 폼으로도 안 된다. 브라우저는 Origin /
+        Sec-Fetch-Site 를 보낸다. 둘 다 없는 오래된 브라우저는 쿠키 (SameSite=Strict), 이 스크립트는 헤더를 보낸다"""
+        port = self.server.server_port
+        origin, site = self.headers.get("Origin"), self.headers.get("Sec-Fetch-Site")
+        if origin is not None and origin not in (f"http://127.0.0.1:{port}", f"http://localhost:{port}"):
+            return False        # "null" too: a sandboxed page / "null" 도: 샌드박스 페이지
+        if site is not None:
+            return site == "same-origin"
+        if origin is not None:
+            return True
+        given = self.headers.get("X-Hivemux-Office") or ""
+        if not given:
+            try:
+                c = http.cookies.SimpleCookie(self.headers.get("Cookie") or "").get(f"hivemux-office-{port}")
+            except http.cookies.CookieError:
+                c = None
+            given = c.value if c else ""
+        return bool(Handler.secret) and hmac.compare_digest(given.encode(), Handler.secret.encode())
+
     def do_GET(self):
         if not self.local():
             return self.send(403, "{}")
         path = self.path.split("?", 1)[0]
         if path == "/ping":       # with where its files are: a server left from before an upgrade has none
             return self.send(200, f"hivemux-office {SHARE}", "text/plain")   # 파일 위치와 함께: 업그레이드 전 서버는 파일이 없다
+        # the API (it runs tmux and ssh, consumes the page to go to, writes the artifacts' copies): only for
+        # trusted() / API (tmux 와 ssh 를 돌리고, 갈 페이지를 가져가고, 아티팩트 사본을 쓴다): trusted() 만
+        if path in ("/state", "/artifacts/list") or path.startswith("/team/"):
+            if not self.trusted():
+                return self.send(403, "{}")
         if path == "/state":
             Handler.last = time.time()
             local = snapshot()
@@ -752,8 +821,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             full = artifacts.copy_path(aid)
             if not ARTIFACT_ID.match(aid) or not os.path.isfile(full):
                 return self.send(404, "{}")
+            # made by Claude, so not trusted: sandboxed, its scripts run with no origin (Origin null), not this
+            # server's, and cannot use the API above or the POSTs below / Claude 가 만든 것이라 믿지 않는다:
+            # 샌드박스. 스크립트는 이 서버의 출처가 아닌 빈 출처 (Origin null) 로 돌아 위 API 와 아래 POST 를 못 쓴다
             with open(full, "rb") as f:
-                return self.send(200, f.read(), "text/html; charset=utf-8")
+                return self.send(200, f.read(), "text/html; charset=utf-8",
+                                 [("Content-Security-Policy", "sandbox allow-scripts allow-popups allow-forms allow-modals allow-downloads")])
         if path == "/team/prompt":
             q = query(self.path)
             if q.get("ssh"):
@@ -766,9 +839,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # /report (old links) is the team page, which opens on its Report tab / /report (예전 링크) 는 팀 화면. 리포트 탭으로 열린다
         page = {"/": "building.html", "/classic": "building.html", "/index.html": "building.html", "/2d": "building.html", "/team": "team.html", "/report": "team.html", "/artifacts": "artifacts.html",
                 "/building": "building.html"}.get(path)
-        if page:
+        if page:    # the secret as a cookie for its requests, and never inside another page's frame (clicks tricked)
+            # 요청에 쓸 비밀을 쿠키로. 다른 페이지의 프레임 안에는 들어가지 않는다 (속인 클릭)
+            port = self.server.server_port
             with open(os.path.join(SHARE, page), "rb") as f:
-                return self.send(200, f.read(), "text/html; charset=utf-8")
+                return self.send(200, f.read(), "text/html; charset=utf-8",
+                                 [("Set-Cookie", f"hivemux-office-{port}={Handler.secret}; Path=/; HttpOnly; SameSite=Strict"),
+                                  ("Content-Security-Policy", "frame-ancestors 'none'"), ("X-Frame-Options", "DENY")])
         # the office as a building / 건물로 본 사무실
         if path in ("/building.js", "/bees2d.js"):   # the 2D office's bees too / 2D 사무실의 벌도
             with open(os.path.join(SHARE, path[1:]), "rb") as f:
@@ -786,12 +863,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send(404, "{}")
 
     def do_POST(self):
-        # only the page itself may ask (a browser tab of another site would send its own Origin)
-        # 이 페이지만 요청할 수 있다 (다른 사이트의 브라우저 탭이면 다른 Origin 을 보낸다)
-        origin = self.headers.get("Origin")
-        if not self.local():
-            return self.send(403, "{}")
-        if origin and origin not in (f"http://127.0.0.1:{self.server.server_port}", f"http://localhost:{self.server.server_port}"):
+        # only the office's own pages and this script may ask (trusted()) / 사무실 자신의 페이지와 이 스크립트만 (trusted())
+        if not self.local() or not self.trusted():
             return self.send(403, "{}")
         if self.path not in ("/goto", "/shift", "/answer", "/nav", "/settings", "/update", "/artifacts/open", "/artifacts/prompt", "/artifacts/page") and not self.path.startswith("/team/"):
             return self.send(404, "{}")
@@ -803,8 +876,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not isinstance(req, dict):
             return self.send(400, "{}")
         if self.path == "/nav":     # hivemux-office --team, while the window is open / 창이 열려 있을 때
-            if str(req.get("path", "")).startswith("/"):
-                Handler.nav = (str(req["path"]), time.time())
+            p = str(req.get("path", ""))
+            if p.startswith("/") and not p.startswith("//") and "\\" not in p:    # a path here, not //another.site / 여기의 경로. //다른사이트 가 아니다
+                Handler.nav = (p, time.time())
             return self.send(200, "{}")
         if self.path == "/settings":    # the building page's settings: the weather's place / 건물 화면 설정: 날씨 위치
             place = req.get("place")
@@ -1105,7 +1179,7 @@ def team_post(action, req):
     elif action == "assist/role":
         ok, msg = team_call(teams.assist_role, project, req.get("role") or {})
     elif action == "question/done":
-        ok, msg = team_call(teams.question_done, project, int(req.get("index", -1)))
+        ok, msg = team_call(teams.question_done, project, int(req.get("index", -1)), str(req.get("head") or ""))
     elif action == "question/answer":
         ok, msg = team_call(teams.question_answer, project, [a for a in (req.get("answers") or []) if isinstance(a, dict)][:40])
     elif action == "save":
@@ -1185,6 +1259,7 @@ def serve():
                     pass
     if not srv:
         sys.exit("hivemux-office: no free port")
+    Handler.secret = secret(make=True)
     with open(PORT_FILE, "w") as f:
         f.write(str(srv.server_port))
     Handler.remotes = Remotes()
@@ -1340,7 +1415,7 @@ def open_window(popup=False, page="/"):
         if APP_NAME in subprocess.run(["ps", "-o", "args=", "-p", str(pid)], capture_output=True, text=True, errors="replace").stdout:
             if page != "/":                     # it goes there at its next poll / 다음 읽기 때 그리로 간다
                 urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/nav", method="POST",
-                                       data=json.dumps({"path": page}).encode()), timeout=2).read()
+                                       data=json.dumps({"path": page}).encode(), headers={"X-Hivemux-Office": secret()}), timeout=2).read()
             os.kill(pid, signal.SIGUSR1)
             return
     except (OSError, ValueError):
@@ -1402,16 +1477,10 @@ def from_tmux(client):
     if app_state()[2] or not swiftc() or not client or running_window():
         open_window()
         return
-    # pause the sidebar animation under the popup, like the other popups (bin/hivemux-settings)
-    # 다른 팝업처럼 팝업 아래 사이드바 애니메이션을 멈춘다 (bin/hivemux-settings)
-    pause = "/tmp/hivemux-pause-%d-%s" % (os.getuid(), tmux("display", "-p", "#{pid}").strip())
-    open(pause, "w").close()
-    try:
-        subprocess.run([os.path.join(HERE, "hivemux-modal"), client, "-E", "-w", "66", "-h", "11", "-b", "rounded",
-                        "-T", "#[fg=#e6e9ef,bold] hivemux office ", "-S", "fg=#f5a524", "-s", "bg=#1e2128",
-                        f"{shlex.quote(os.path.realpath(__file__))} --popup"], stdin=subprocess.DEVNULL)
-    finally:
-        os.remove(pause)
+    # hivemux-modal pauses the sidebars under it / hivemux-modal 이 그 아래 사이드바를 멈춘다
+    subprocess.run([os.path.join(HERE, "hivemux-modal"), client, "-E", "-w", "66", "-h", "11", "-b", "rounded",
+                    "-T", "#[fg=#e6e9ef,bold] hivemux office ", "-S", "fg=#f5a524", "-s", "bg=#1e2128",
+                    f"{shlex.quote(os.path.realpath(__file__))} --popup"], stdin=subprocess.DEVNULL)
 
 
 def open_there(client, team=None):

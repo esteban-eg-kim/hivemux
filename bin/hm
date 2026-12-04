@@ -13,40 +13,44 @@ TMUX_BIN="$(command -v tmux || echo /opt/homebrew/bin/tmux)"
 say() { local v="${HIVEMUX_LANG:-$("$TMUX_BIN" show -gqv @hivemux-lang 2>/dev/null)}"; if [[ "${v:-$LANG}" == ko* ]]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
 t() { "$TMUX_BIN" ${HIVEMUX_SOCKET:+-L "$HIVEMUX_SOCKET"} "$@"; }
 # hm --ask <client> [dir]: pick a folder (sidebar menu "New project"). A centered folder browser popup
-# opens the parent of [dir] (tmux 3.3+); older tmux asks in the status-line prompt.
+# opens the parent of [dir].
 # hm --ask <클라이언트> [폴더]: 폴더를 고른다 (사이드바 메뉴 "새 프로젝트"). 화면 가운데 폴더 탐색 팝업이
-# [폴더] 의 상위 폴더를 연다 (tmux 3.3+). 오래된 tmux 는 상태줄 입력 칸에서 묻는다.
+# [폴더] 의 상위 폴더를 연다.
 if [ "$1" = --ask ]; then
-  if t list-commands display-popup 2>/dev/null | grep -q -- '-b border-lines'; then
-    here="$(cd "$(dirname "$(realpath "$0" 2>/dev/null || echo "$0")")" && pwd)"
-    read -r cw ch < <(t display -p -c "$2" '#{client_width} #{client_height}')
-    w=$(( ${cw:-80} - 4 )); [ "$w" -gt 76 ] && w=76
-    h=$(( ${ch:-24} - 4 )); [ "$h" -gt 26 ] && h=26
-    # Pause sidebar drawing while the popup is open (each redraw would flicker it)
-    # 팝업이 떠 있는 동안 사이드바 애니메이션을 멈춘다 (다시 그릴 때마다 팝업이 깜빡이므로)
-    pause="/tmp/hivemux-pause-$(id -u)-$(t display -p '#{pid}')"   # per tmux server / tmux 서버마다
-    : > "$pause"; trap 'rm -f "$pause"' EXIT
-    "$here/hivemux-modal" "$2" -E -w "$w" -h "$h" -b rounded \
-      -T "#[fg=#e6e9ef,bold] $(say "새 프로젝트" "New project") #[fg=#626a78,nobold]· $(say "폴더 고르기" "pick a folder") " \
-      -S "fg=#5aa9ff" -s "bg=#1e2128" \
-      "$(printf '%q ' "$here/hivemux-new-project-ui" "$2" "${3:-$HOME}" ${4:+"$4"})" 2>/dev/null || true   # cancel (Esc) is not an error / 취소(Esc)도 정상 종료
-  else
-    start="${3:+$(dirname "$3")}"; start="${start:-$HOME}/"; start="${start/#$HOME/~}"
-    t command-prompt -t "$2" -I "$start" -p "$(say "프로젝트 폴더:" "Project folder:")" \
-      "run-shell -b \"HM_CLIENT='$2' '$0' '%1' >/dev/null\""
-  fi
+  # tmux 3.3 or newer (hivemux needs it), so always the popup; the status-line prompt for older tmux built a command from the typed text, and quotes in it broke out
+  # tmux 3.3 이상 (hivemux 에 필요) 이니 늘 팝업. 오래된 tmux 용 상태줄 입력은 친 글로 명령을 만들어, 그 안의 따옴표가 빠져나갔다
+  here="$(cd "$(dirname "$(realpath "$0" 2>/dev/null || echo "$0")")" && pwd)"
+  read -r cw ch < <(t display -p -c "$2" '#{client_width} #{client_height}')
+  w=$(( ${cw:-80} - 4 )); [ "$w" -gt 76 ] && w=76
+  h=$(( ${ch:-24} - 4 )); [ "$h" -gt 26 ] && h=26
+  "$here/hivemux-modal" "$2" -E -w "$w" -h "$h" -b rounded \
+    -T "#[fg=#e6e9ef,bold] $(say "새 프로젝트" "New project") #[fg=#626a78,nobold]· $(say "폴더 고르기" "pick a folder") " \
+    -S "fg=#5aa9ff" -s "bg=#1e2128" \
+    "$(printf '%q ' "$here/hivemux-new-project-ui" "$2" "${3:-$HOME}" ${4:+"$4"})" 2>/dev/null || true   # cancel (Esc) is not an error / 취소(Esc)도 정상 종료
   exit 0
 fi
 # typed in a shell (not from the folder popup): a use, when you said yes to the feature counts (bin/hivemux-telemetry)
 # 셸에서 쳤다 (폴더 팝업이 아니라): 기능별 횟수에 동의했으면 한 번 쓴 것으로 적는다 (bin/hivemux-telemetry)
 hm_data="${XDG_DATA_HOME:-$HOME/.local/share}/hivemux"
-[ -z "$HM_CLIENT" ] && [ "$(cat "$hm_data/usage-stats" 2>/dev/null)" = on ] && [ -z "${DO_NOT_TRACK:-}${HIVEMUX_NO_TELEMETRY:-}" ] &&
+# DO_NOT_TRACK / HIVEMUX_NO_TELEMETRY say no as bin/hivemux-telemetry reads them: anything but "", 0, false, no.
+# "Set at all" counted DO_NOT_TRACK=0 as no here, and as yes there
+# DO_NOT_TRACK / HIVEMUX_NO_TELEMETRY 를 bin/hivemux-telemetry 처럼 읽는다: "", 0, false, no 가 아니면 거절.
+# "정해져 있기만 하면" 이라 DO_NOT_TRACK=0 이 여기서는 거절, 거기서는 허락이었다
+tracking_off() {
+  local v
+  for v in "${DO_NOT_TRACK:-}" "${HIVEMUX_NO_TELEMETRY:-}"; do
+    v="$(printf '%s' "$v" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+    case "$v" in ""|0|false|no) ;; *) return 0 ;; esac
+  done
+  return 1
+}
+[ -z "$HM_CLIENT" ] && [ "$(cat "$hm_data/usage-stats" 2>/dev/null)" = on ] && ! tracking_off &&
   echo "cli.hm" >> "$hm_data/usage-counts" 2>/dev/null
 dir="${1:-$PWD}"
 dir="${dir/#\~/$HOME}"
 dir="$(cd "$dir" 2>/dev/null && pwd)" || {
   echo "hm: $(say "폴더가 없습니다" "no such directory"): $1" >&2
-  [ -n "$HM_CLIENT" ] && t display -c "$HM_CLIENT" -d 2500 "hm: $(say "폴더가 없습니다" "no such directory"): $1"
+  [ -n "$HM_CLIENT" ] && t display -c "$HM_CLIENT" -d 2500 "hm: $(say "폴더가 없습니다" "no such directory"): ${1//#/##}"
   exit 1; }
 name="${2:-$(basename "$dir")}"
 name="$(printf '%s' "$name" | tr '.: ' '---')"   # tmux session names cannot contain . : or spaces / tmux 세션 이름에 . : 공백 불가
@@ -57,7 +61,9 @@ if [ -z "$2" ] && ! t has-session -t "=$name" 2>/dev/null; then
   [ -n "$found" ] && name="$found"
 fi
 if ! t has-session -t "=$name" 2>/dev/null; then
-  t new-session -d -s "$name" -c "$dir" -n claude
+  # tmux reads a name as a format: a # in it is doubled, else #(...) in it ran and the name came out changed
+  # tmux 는 이름을 형식으로 읽는다: 그 안의 # 은 두 번. 아니면 #(...) 가 실행되고 이름이 바뀌어 나왔다
+  t new-session -d -s "${name//#/##}" -c "$dir" -n claude
   t send-keys -t "=$name:claude" " claude -n $(printf '%q' "$name")" Enter
   t new-window -d -t "=$name:" -c "$dir" -n shell
   echo "hm: $(say "새 세션" "new session") '$name' ($dir)"

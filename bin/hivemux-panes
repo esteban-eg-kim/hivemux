@@ -3,12 +3,18 @@
 #   hivemux-panes save     snapshot "pane -> Claude session id" (after every save)
 #   hivemux-panes restore  run `claude --resume <id>` in each restored pane
 #   hivemux-panes list     show the current snapshot
+# Each save also writes which panes are sidebars (sidebars.tsv: "session:window.pane", the panes started with
+# bin/hivemux-sidebar-view): tmux-resurrect brings them back as plain shells, and bin/hivemux-sidebar rebuild
+# closes exactly those after a restore
+# 저장할 때마다 어느 칸이 사이드바인지도 적는다 (sidebars.tsv: "세션:창.칸", bin/hivemux-sidebar-view 로 시작한 칸):
+# tmux-resurrect 는 그것을 보통 셸로 되살리고, 복원 뒤 bin/hivemux-sidebar rebuild 가 바로 그 칸만 닫는다
 # Set HIVEMUX_NO_RESUME=1 (tmux global env or shell) to skip auto-resume.
 
 TMUX_BIN="$(command -v tmux || echo /opt/homebrew/bin/tmux)"
 STATE_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/hivemux"
 HM_BIN="$(cd "$(dirname "$(realpath "$0" 2>/dev/null || echo "$0")")" && pwd)"
 MAP="$STATE_DIR/panes.tsv"
+SIDEBARS="$STATE_DIR/sidebars.tsv"
 LOG="$STATE_DIR/panes.log"
 mkdir -p "$STATE_DIR"
 # past 1 MB the log is turned over, the last one kept as .1 (bin/hivemux_logs.py) / 1MB 를 넘으면 돌린다. 지난 것은 .1 로 하나만
@@ -16,6 +22,10 @@ log() { [ "$(wc -c 2>/dev/null < "$LOG" || echo 0)" -gt 1048576 ] && mv -f "$LOG
 
 save() {
   local tmp="$MAP.tmp.$$"
+  # the sidebars of the snapshot just written, even when the map below is kept: it goes with that snapshot
+  # 방금 쓴 저장본의 사이드바. 아래 대응표를 그대로 두는 때에도 적는다: 그 저장본과 짝이다
+  "$TMUX_BIN" list-panes -a -F '#{session_name}:#{window_index}.#{pane_index}	#{m:*hivemux-sidebar-view*,#{pane_start_command}}' 2>/dev/null |
+    awk -F '\t' '$2 == 1 { print $1 }' > "$SIDEBARS.tmp.$$" && mv -f "$SIDEBARS.tmp.$$" "$SIDEBARS"
   # a server that started without restoring keeps the last map (see bin/hivemux-attach)
   # 복원 없이 뜬 서버는 마지막 대응표를 그대로 둔다 (bin/hivemux-attach 참고)
   if [ -n "$("$TMUX_BIN" show -gqv @hivemux-nosave 2>/dev/null)" ]; then
@@ -37,7 +47,10 @@ restore() {
     "$TMUX_BIN" set -g @hivemux-shift off; log "restore skipped (clocked out)"; exit 0
   fi
   local target sid cwd via cmd
-  while IFS=$'\t' read -r target sid cwd via; do
+  # a tab is whitespace to read, so two in a row (an empty cwd) were one and the launcher went into cwd: read by
+  # a separator that is not / 탭은 read 에게 공백이라 둘이 이어지면 (빈 cwd) 하나가 되어 실행기가 cwd 로 갔다:
+  # 공백이 아닌 구분자로 읽는다
+  while IFS=$'\037' read -r target sid cwd via; do
     [ -n "$target" ] && [ -n "$sid" ] || continue
     # clocked out by itself (bin/hivemux-shift --pane / --project): it comes back when it clocks in
     # 혼자 퇴근함 (bin/hivemux-shift --pane / --project): 출근할 때 돌아온다
@@ -45,7 +58,7 @@ restore() {
     cmd="$("$TMUX_BIN" display-message -p -t "$target" '#{pane_current_command}' 2>/dev/null)" || {
       log "skip $target: pane missing"; continue; }
     case "$cmd" in
-      zsh|bash|fish|sh|-zsh|-bash|login|cat) ;;
+      zsh|bash|fish|sh|dash|tcsh|ksh|login|-zsh|-bash|-fish|-sh|-dash|-tcsh|-ksh|cat) ;;   # the shells the other scripts know (SHELLS), and cat / 다른 스크립트가 아는 셸 (SHELLS) 과 cat
       *) log "skip $target: busy ($cmd)"; continue ;;
     esac
     [ -d "$cwd" ] || cwd=""
@@ -55,7 +68,7 @@ restore() {
     # 팀 역할은 역할 옵션과 함께. 빈 대화는 새로 시작한다 (bin/hivemux-resume)
     "$HM_BIN/hivemux-resume" "$target" "$sid" "$cwd" "$LOG"
     log "resume $target -> $sid ($cwd)"
-  done < "$MAP"
+  done < <(tr '\t' '\037' < "$MAP")
 }
 
 case "$1" in

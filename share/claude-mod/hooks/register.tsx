@@ -82,11 +82,17 @@ async function look($: EngineInterface, w: Where) {
   await update($, pane, () => p)
 }
 
-// one request from hivemux: {"text": "..."}; the file goes before it runs, so it never runs twice
+// one request from hivemux: {"text": "..."}; the file goes before it runs, so it never runs twice. It is moved
+// aside first and read there: removed after reading, a next one put in meanwhile went with it (bin/hivemux-mod)
+// hivemux 의 요청 하나: {"text": "..."}. 실행 전에 파일이 없어지므로 두 번 돌지 않는다. 먼저 옆으로 옮기고 거기서
+// 읽는다: 읽은 뒤에 지우면 그사이 들어온 다음 것이 함께 지워졌다 (bin/hivemux-mod)
 async function inbox($: EngineInterface, w: Where) {
   if (!w.inbox || !(await $.fs.exists(w.inbox))) return
-  const raw = await $.fs.read(w.inbox).catch(() => '')
-  await $.process.run(['rm', '-f', w.inbox]).catch(() => undefined)
+  const taken = `${w.inbox}.taken`
+  const mv = await $.process.run(['mv', '-f', w.inbox, taken]).catch(() => undefined)
+  if (!mv || mv.exitCode !== 0) return
+  const raw = await $.fs.read(taken).catch(() => '')
+  await $.process.run(['rm', '-f', taken]).catch(() => undefined)
   let text = ''
   try {
     text = String((JSON.parse(raw) as { text?: unknown }).text ?? '')

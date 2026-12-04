@@ -23,7 +23,10 @@ HM_BIN="$(cd "$(dirname "$(realpath "$0" 2>/dev/null || echo "$0")")" && pwd)"
 # locale: add where brew puts mosh, and give mosh the UTF-8 locale it requires.
 # 새 Ghostty 창(--window)은 login 의 기본 PATH(/usr/bin:/bin)로, 로케일 없이 이걸 실행할 수 있다:
 # brew 가 mosh 를 두는 곳을 더하고, mosh 가 요구하는 UTF-8 로케일을 준다.
-export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+# first, but each folder once: an attach or connect started from a shell one made added them again each time
+# 앞에 두되 폴더마다 한 번: attach 나 connect 가 띄운 셸에서 다시 띄우면 그때마다 또 붙었다
+PATH="$(printf '%s' "/opt/homebrew/bin:/usr/local/bin:$PATH" | awk -v RS=: '$0 != "" && !s[$0]++ { printf "%s%s", n++ ? ":" : "", $0 }')"
+export PATH
 case "${LC_ALL:-${LC_CTYPE:-$LANG}}" in *[Uu][Tt][Ff]-8*|*[Uu][Tt][Ff]8*) ;; *) export LANG=en_US.UTF-8; unset LC_ALL LC_CTYPE ;; esac
 TMUX_BIN="$(command -v tmux || echo /opt/homebrew/bin/tmux)"
 say() { local v="${HIVEMUX_LANG:-$("$TMUX_BIN" show -gqv @hivemux-lang 2>/dev/null)}"; if [[ "${v:-$LANG}" == ko* ]]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
@@ -37,9 +40,18 @@ HOSTS="$DATA/remote-hosts"; LAST="$DATA/remote-last"
 SSH_OPTS=(-o ServerAliveInterval=3 -o ServerAliveCountMax=2 -o ConnectTimeout=10 -o Compression=yes)
 # HIVEMUX_SSH: another ssh command, e.g. "ssh -F <config>" (used for testing) / 다른 ssh 명령 (시험용)
 read -ra SSH <<< "${HIVEMUX_SSH:-ssh}"
+# posix <script>: the script as one ssh command any login shell there passes on to /bin/sh. ssh hands it to the
+# user's login shell, and fish or csh could not read sh (for …; do), so connecting failed over and over. Each byte
+# as an octal escape inside single quotes: nothing in it is special to any shell (sh, zsh, fish, csh, nushell)
+# posix <스크립트>: 거기 어떤 로그인 셸이든 /bin/sh 에 넘기는 ssh 명령 하나로. ssh 는 사용자의 로그인 셸에 넘기는데
+# fish 나 csh 는 sh (for …; do) 를 읽지 못해 연결이 계속 실패했다. 바이트마다 8진 이스케이프로 작은따옴표 안에 둔다:
+# 어느 셸에도 특별한 글자가 없다 (sh, zsh, fish, csh, nushell)
+posix() { printf "/bin/sh -c 'eval \"\$(printf %%b \"%s\")\"'" "$(printf '%s' "$1" | LC_ALL=C od -An -vto1 | tr -s ' \n' '  ' | sed 's/ \([0-7][0-7]*\)/\\0\1/g; s/ //g')"; }
 MOSH_HINT="$([ "$(uname -s)" = Darwin ] && echo "brew install mosh" || echo "sudo apt-get install mosh, or your package manager")"
 
 # Runs on the other Mac. ssh gives a plain PATH there, so look for hivemux where it gets installed.
+# (install.sh puts it in $HIVEMUX_DIR or $XDG_DATA_HOME/hivemux/src when set: those were not looked in)
+# (install.sh 는 $HIVEMUX_DIR 이나, 정해져 있으면 $XDG_DATA_HOME/hivemux/src 에 둔다: 거기는 찾지 않았다)
 # The other Mac may not know this terminal (xterm-ghostty): use Ghostty's terminfo if it has Ghostty,
 # else fall back to xterm-256color with truecolor.
 # 상대 Mac 에서 실행된다. ssh 는 기본 PATH 만 주므로 hivemux 가 설치되는 곳에서 찾는다.
@@ -54,7 +66,7 @@ MOSH_HINT="$([ "$(uname -s)" = Darwin ] && echo "brew install mosh" || echo "sud
 REMOTE="$(cat <<'EOF'
 g=/Applications/Ghostty.app/Contents/Resources/terminfo; [ -d "$g" ] && export TERMINFO_DIRS="$g:${TERMINFO_DIRS:-}"
 infocmp "$TERM" >/dev/null 2>&1 || export TERM=xterm-256color COLORTERM=truecolor
-for p in ${HIVEMUX_ATTACH:-} "$(PATH=/opt/homebrew/bin:/usr/local/bin:$PATH tmux show -gqv @hivemux-bin 2>/dev/null)/hivemux-attach" /opt/homebrew/bin/hivemux-attach /usr/local/bin/hivemux-attach "$HOME/.local/share/hivemux/src/bin/hivemux-attach"; do
+for p in ${HIVEMUX_ATTACH:-} "$(PATH=/opt/homebrew/bin:/usr/local/bin:$PATH tmux show -gqv @hivemux-bin 2>/dev/null)/hivemux-attach" /opt/homebrew/bin/hivemux-attach /usr/local/bin/hivemux-attach ${HIVEMUX_DIR:+"$HIVEMUX_DIR/bin/hivemux-attach"} "${XDG_DATA_HOME:-$HOME/.local/share}/hivemux/src/bin/hivemux-attach" "$HOME/.local/share/hivemux/src/bin/hivemux-attach" "$HOME/.local/bin/hivemux-attach"; do
   [ -x "$p" ] || continue
   v=$(sed -n 's/^VERSION="\(.*\)"$/\1/p' "${p%-attach}" 2>/dev/null)
   if awk -v a="$v" -v b=@MIN@ 'BEGIN { split(a, x, "."); split(b, y, "."); for (i = 1; i <= 3; i++) if (x[i] + 0 != y[i] + 0) exit !(x[i] + 0 < y[i] + 0); exit 1 }'; then
@@ -124,7 +136,7 @@ connect() {
   err="$(mktemp "${TMPDIR:-/tmp}/hivemux-connect.XXXXXX")"; trap 'rm -f "$err"; [ -n "$ports" ] && kill "$ports" 2>/dev/null' EXIT
   while true; do
     start=$(date +%s)
-    "${SSH[@]}" -t "${SSH_OPTS[@]}" "$host" "$REMOTE" 2>"$err"; rc=$?
+    "${SSH[@]}" -t "${SSH_OPTS[@]}" "$host" "$(posix "$REMOTE")" 2>"$err"; rc=$?
     # 0: you detached (prefix d) or tmux ended; 3: no hivemux there; others: the connection broke
     # 0: 직접 떼어 냄(prefix d) 또는 tmux 종료, 3: 상대에 hivemux 없음, 그 밖: 연결이 끊김
     [ $rc -eq 0 ] && exit 0
@@ -157,7 +169,7 @@ case "$1" in
     [ -n "$host" ] || { echo "usage: hivemux connect --add <host> [--mosh]" >&2; exit 2; }
     echo "$(say "확인 중" "Checking") $host …"
     check() {
-      out="$("${SSH[@]}" -o BatchMode=yes "${SSH_OPTS[@]}" "$host" 'for p in ${HIVEMUX_ATTACH%-attach} "$(PATH=/opt/homebrew/bin:/usr/local/bin:$PATH tmux show -gqv @hivemux-bin 2>/dev/null)/hivemux" /opt/homebrew/bin/hivemux /usr/local/bin/hivemux "$HOME/.local/share/hivemux/src/bin/hivemux"; do [ -x "$p" ] && { "$p" version; exit 0; }; done; exit 3' 2>&1)"; rc=$?
+      out="$("${SSH[@]}" -o BatchMode=yes "${SSH_OPTS[@]}" "$host" "$(posix 'for p in ${HIVEMUX_ATTACH%-attach} "$(PATH=/opt/homebrew/bin:/usr/local/bin:$PATH tmux show -gqv @hivemux-bin 2>/dev/null)/hivemux" /opt/homebrew/bin/hivemux /usr/local/bin/hivemux ${HIVEMUX_DIR:+"$HIVEMUX_DIR/bin/hivemux"} "${XDG_DATA_HOME:-$HOME/.local/share}/hivemux/src/bin/hivemux" "$HOME/.local/share/hivemux/src/bin/hivemux" "$HOME/.local/bin/hivemux"; do [ -x "$p" ] && { "$p" version; exit 0; }; done; exit 3')" 2>&1)"; rc=$?
     }
     # first time: the host key is not known yet, or it takes a password (BatchMode refuses both)
     # 처음 연결: 호스트 키를 아직 모르거나 비밀번호를 묻는다 (BatchMode 는 둘 다 거절한다)
@@ -194,7 +206,7 @@ case "$1" in
       # mosh-server must be on the other Mac too (ssh gives a plain PATH: look where brew puts it)
       # 상대 Mac 에도 mosh-server 가 있어야 한다 (ssh 는 기본 PATH 만 주므로 brew 가 두는 곳에서 찾는다)
       if ! "${SSH[@]}" -o BatchMode=yes "${SSH_OPTS[@]}" "$host" \
-          'for p in /opt/homebrew/bin/mosh-server /usr/local/bin/mosh-server; do [ -x "$p" ] && exit 0; done; command -v mosh-server >/dev/null' >/dev/null 2>&1; then
+          "$(posix 'for p in /opt/homebrew/bin/mosh-server /usr/local/bin/mosh-server; do [ -x "$p" ] && exit 0; done; command -v mosh-server >/dev/null')" >/dev/null 2>&1; then
         echo "  ✗ $(say "$host 에 mosh 가 없습니다 (brew install mosh, 또는 리눅스 패키지 mosh)" "mosh is not installed on $host (brew install mosh there, or the mosh package on Linux)")" >&2; exit 1
       fi
     fi
@@ -221,7 +233,7 @@ case "$1" in
     echo
     # ssh asks on /dev/tty; stdin carries the public key
     # ssh 는 /dev/tty 로 묻는다. 표준 입력으로는 공개 키가 간다
-    if "${SSH[@]}" "${SSH_OPTS[@]}" "$host" 'umask 077; mkdir -p ~/.ssh && touch ~/.ssh/authorized_keys && k="$(cat)" && { grep -qxF "$k" ~/.ssh/authorized_keys || printf "%s\n" "$k" >> ~/.ssh/authorized_keys; }' < "$key"; then
+    if "${SSH[@]}" "${SSH_OPTS[@]}" "$host" "$(posix 'umask 077; mkdir -p ~/.ssh && touch ~/.ssh/authorized_keys && k="$(cat)" && { grep -qxF "$k" ~/.ssh/authorized_keys || printf "%s\n" "$k" >> ~/.ssh/authorized_keys; }')" < "$key"; then
       echo "  ✓ $(say "ssh 키를 등록했습니다" "ssh key added")"
     else
       echo "  ✗ $(say "설정하지 못했습니다" "Setup failed")" >&2
@@ -251,8 +263,6 @@ case "$1" in
   --pick)      # sidebar menu "Connect to…": the host list popup / 사이드바 메뉴 "원격 연결…": 호스트 목록 팝업
     client="$2"
     remote_client "$client" && exit 0
-    pause="/tmp/hivemux-pause-$(id -u)-$("$TMUX_BIN" display -p '#{pid}')"   # per tmux server / tmux 서버마다
-    : > "$pause"; trap 'rm -f "$pause"' EXIT
     "$HM_BIN/hivemux-modal" "$client" -E -w 72 -h 16 -b rounded \
       -T "#[fg=#e6e9ef,bold] $(say "원격 연결" "Connect to another computer") " -S "fg=#5aa9ff" -s "bg=#1e2128" \
       "$(printf '%q ' "$HM_BIN/hivemux-connect-ui" "$client")" 2>/dev/null || true

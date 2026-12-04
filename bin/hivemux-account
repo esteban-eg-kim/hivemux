@@ -24,6 +24,9 @@ Claude 계정: 여러 계정에 로그인해 두고 바꿔 쓴다. 모든 프로
                                                  Claude 앱과 claude.ai 에 보이지 않게 (Remote Control 없이). 같이 쓰는 계정에
   hivemux-account hide -s <project> [on|off]     the same for one project (its team too) / 프로젝트 하나 (그 팀도)
   hivemux-account hide --pane <pane> [on|off]    the same for one Claude (sidebar menu) / Claude 하나 (사이드바 메뉴)
+  hivemux-account rename-project <old> <new>     a project was renamed: its account, fallback and hiding go with it
+                                                 (bin/hivemux-rename-project) / 프로젝트 이름이 바뀌었다: 계정, 이어 갈 계정,
+                                                 숨김이 따라간다
   hivemux-account current [-s <project>]         the account a project uses / 프로젝트가 쓰는 계정
   hivemux-account env                            (tmux start) set tmux's environment again / (tmux 시작) tmux 환경을 다시 맞춘다
   hivemux-account --popup <client> [-s <project>]  the picker in a popup (sidebar menu) / 고르는 팝업 (사이드바 메뉴)
@@ -40,7 +43,7 @@ CLAUDE_CONFIG_DIR 로 쓴다. 로그인만 따로이고 나머지(설정, 대화
 (<프로젝트>\\t<이름>) 에 있고, Claude 가 시작할 때마다 bin/hivemux-claude 가 읽는다. 바꾸면 다른 계정으로 도는 Claude 를
 같은 대화로 다시 시작한다 (bin/hivemux-claude-update watch). 일하거나 답을 기다리는 중이면 끝난 뒤에.
 """
-import datetime, fcntl, getpass, json, os, re, select, shlex, shutil, subprocess, sys, termios, time, tty
+import contextlib, datetime, fcntl, getpass, json, os, re, select, shlex, shutil, subprocess, sys, termios, time, tty
 import urllib.error, urllib.request
 
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -55,6 +58,7 @@ os.environ["PATH"] = ":".join(dict.fromkeys([d for d in os.environ.get("PATH", "
 # 언어 (tr) 와, 계정 팝업의 색과 그리기: 다른 팝업과 함께 쓴다
 # (before the import: the shared module looks tmux up on PATH / import 앞: 공통 모듈이 PATH 에서 tmux 를 찾는다)
 import hivemux_logs
+import hivemux_type         # the one way to type into a Claude / Claude 에 치는 단 하나의 길
 from hivemux_popup import tr, TEXT, T2, T3, ACC, OK, BAD, SEL_BG, BG, RST, BOLD, fg, bg, width, cut_left, frame, read_keys
 TMUX = shutil.which("tmux") or "/opt/homebrew/bin/tmux"
 DATA = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "hivemux")
@@ -139,6 +143,18 @@ def who(name):
     return {"email": acc.get("emailAddress", ""), "plan": acc.get("planDisplayName") or acc.get("billingType") or ""} if acc else {}
 
 
+@contextlib.contextmanager
+def choices_lock():
+    """Read-modify-write of the choice files (account-projects, account-fallback-projects, hidden-*) alone: two
+    changes at the same time (a popup and a rename) each wrote back what it had read, and one was lost. Not nested
+    선택 파일 (account-projects, account-fallback-projects, hidden-*) 의 읽고-고쳐-쓰기를 혼자 한다: 두 변경이 겹치면
+    (팝업과 이름 바꾸기) 각자 읽은 것을 다시 써서 하나를 잃었다. 겹쳐 잡지 않는다"""
+    os.makedirs(DATA, exist_ok=True)
+    with open(os.path.join(DATA, "account-choices.lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
 def chosen():
     """(the account for all projects, {project: account}) / (모든 프로젝트의 계정, {프로젝트: 계정})"""
     try:
@@ -198,8 +214,12 @@ def fallback(session=None):
 def set_fallback(name, session=None):
     """name: an API key account, "off", or (a project) "all" = as for all projects
     name: API 키 계정, "off", 또는 (프로젝트) "all" = 모든 프로젝트 설정을 따른다"""
+    with choices_lock():
+        _set_fallback(name, session)
+
+
+def _set_fallback(name, session):
     g, proj = fallbacks()
-    os.makedirs(DATA, exist_ok=True)
     if session:
         if name == "all":
             proj.pop(session, None)
@@ -226,6 +246,23 @@ def limited():
     except OSError:
         pass
     return out
+
+
+def set_limited(name, until):
+    """Mark an account at its limit until then (None: no longer), the file read again under a lock: two accounts
+    reaching their limits together each wrote back what it had read, and one was lost
+    계정을 그때까지 한도로 적는다 (None: 풀림). 잠금 안에서 파일을 다시 읽는다: 두 계정이 함께 한도에 걸리면 각자 읽은
+    것을 다시 써서 하나를 잃었다"""
+    os.makedirs(DATA, exist_ok=True)
+    with open(LIMITED + ".lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        lim = limited()
+        if until is None:
+            if lim.pop(name, None) is None:
+                return
+        else:
+            lim[name] = max(until, lim.get(name, 0))
+        write_atomic(LIMITED, "".join(f"{a}\t{u}\n" for a, u in sorted(lim.items())))
 
 
 def effective(name, lim=None, session=None):
@@ -320,10 +357,7 @@ def at_limit(pane, msg, transcript="", error="rate_limit"):
         if not SUB_LIMIT.search(msg):
             return 0
         until = reset_at(msg) or int(time.time()) + 5 * 3600  # says nothing: try again in five hours / 말이 없으면 5시간 뒤
-    lim = limited()
-    lim[name] = max(until, lim.get(name, 0))
-    os.makedirs(DATA, exist_ok=True)
-    write_atomic(LIMITED, "".join(f"{a}\t{u}\n" for a, u in sorted(lim.items())))
+    set_limited(name, until)
     # the account is at its limit for every project; this one goes on only where a fallback is set
     # 계정은 모든 프로젝트에서 한도에 걸렸다. 이 Claude 는 이어 갈 계정을 정한 프로젝트에서만 이어 간다
     if fallback(tmux("display", "-p", "-t", pane, "#{session_name}").strip()):
@@ -444,9 +478,7 @@ def early(pane):
         return
     if name in limited():
         return
-    lim = limited()
-    lim[name] = max(until, lim.get(name, 0))
-    write_atomic(LIMITED, "".join(f"{a}\t{u}\n" for a, u in sorted(lim.items())))
+    set_limited(name, until)
     env()
     said = []
     for kind, used, end in why:
@@ -487,23 +519,12 @@ def running_account(pane):
 
 
 def ask_in(pane, text):
-    """Have the pane's Claude take text as the person's prompt: through hivemux's mod, which runs it once the turn
-    under way is done; a Claude started before the mod has it typed in, only when it is off the screens (nobody
-    typing there) and not waiting for an answer (it would land in the dialog) / 칸의 Claude 에게 text 를 사람의
-    프롬프트로 준다: hivemux mod 로 (하던 턴이 끝나면 실행한다). mod 전에 시작한 Claude 는 쳐 넣되, 화면에 없고 (거기서
-    치는 사람이 없다) 답을 기다리지 않을 때만 (대화창에 들어간다)"""
-    if tmux("show", "-pqv", "-t", pane, "@hivemux-mod").strip() == "1":
-        return subprocess.run([os.path.join(HERE, "hivemux-mod"), "send", pane, text],
-                              stdin=subprocess.DEVNULL, capture_output=True).returncode == 0
-    win = tmux("display", "-p", "-t", pane, "#{window_id}").strip()
-    if win in tmux("list-clients", "-F", "#{window_id}").split():
-        return False
-    if tmux("show", "-pqv", "-t", pane, "@claude_state").strip() == "wait":
-        return False
-    # one line: a newline typed would send what comes before it / 한 줄로: 줄바꿈을 치면 그 앞까지 보낸다
-    tmux("send-keys", "-t", pane, "-l", " ".join(text.split()))
-    tmux("send-keys", "-t", pane, "Enter")
-    return True
+    """Have the pane's Claude take text as the person's prompt (bin/hivemux_type.py): through hivemux's mod, which
+    runs it once the turn under way is done; a Claude started before the mod has it typed in, only when no screen
+    shows it (nobody typing there), its prompt is empty and no dialog is open
+    칸의 Claude 에게 text 를 사람의 프롬프트로 준다 (bin/hivemux_type.py): hivemux mod 로 (하던 턴이 끝나면 실행한다).
+    mod 전에 시작한 Claude 는 쳐 넣되, 어느 화면에도 없고 (거기서 치는 사람이 없다) 입력창이 비었고 대화창이 없을 때만"""
+    return hivemux_type.type_in(pane, text, offscreen=True, free=True)
 
 
 def wrapped(pane):
@@ -815,19 +836,18 @@ def add_key(name, key):
 
 
 def go_on(pane):
-    """(SessionStart after a move at the limit) Ask the Claude to go on with what the limit cut, once it rests with an
-    empty prompt / (한도로 옮긴 뒤 SessionStart) 한도로 끊긴 일을 이어 하라고 한다. 쉬고 입력창이 비면"""
-    time.sleep(8)                       # after the hook's other keys (bin/hivemux-rename rc-off-hidden) / 훅의 다른 키 다음에
-    for _ in range(30):
-        st = tmux("show", "-pqv", "-t", pane, "@claude_state").strip()
-        free = subprocess.run([os.path.join(HERE, "hivemux-team"), "prompt-free", pane],
-                              stdin=subprocess.DEVNULL, capture_output=True).returncode == 0
-        if st in ("idle", "done") and free:
-            tmux("send-keys", "-t", pane, "-l", tr("사용 한도 때문에 끊겼던 일을 이어서 해 주세요.",
-                                                   "Please go on with the work the usage limit cut off."))
-            tmux("send-keys", "-t", pane, "Enter")
+    """(SessionStart after a move at the limit) Ask the Claude to go on with what the limit cut. Through the mod it
+    waits for the Claude itself; typed, once it rests with an empty prompt (the hook's other keys, as
+    bin/hivemux-rename's, come first: a prompt with them in it is not empty), for up to two minutes
+    (한도로 옮긴 뒤 SessionStart) 한도로 끊긴 일을 이어 하라고 한다. mod 로는 Claude 를 직접 기다리고, 쳐 넣을 때는 쉬고
+    입력창이 빌 때 (훅의 다른 키, bin/hivemux-rename 의 것이 먼저다: 그것이 들어 있으면 비지 않았다), 2분까지"""
+    words = tr("사용 한도 때문에 끊겼던 일을 이어서 해 주세요.", "Please go on with the work the usage limit cut off.")
+    for _ in range(60):
+        if tmux("show", "-pqv", "-t", pane, "@claude_state").strip() in ("idle", "done") and \
+                hivemux_type.type_in(pane, words, free=True):
             return
         time.sleep(2)
+    hivemux_logs.log(os.path.join(DATA, "shift.log"), f"{time.strftime('%Y-%m-%d %H:%M:%S')} go-on {pane}: never rested with an empty prompt; not sent")
 
 
 # ── tmux and running Claudes / tmux 와 실행 중인 Claude ──
@@ -873,19 +893,25 @@ def env():
 
 
 def claude_pid(shell_pid):
-    """The Claude under a pane's shell: its child, or a grandchild (a shell the profile starts again)
-    칸 셸 아래의 Claude: 자식, 또는 손자 (프로필이 셸을 한 번 더 띄운 경우)"""
+    """The Claude under a pane's shell: its child, or a grandchild (a shell the profile starts again). A `claude`, or
+    a `node` running Claude Code (an npm install); not any node: a dev server started in the pane after Claude
+    ended was taken for it (bin/hivemux-claude-pid, the same rule)
+    칸 셸 아래의 Claude: 자식, 또는 손자 (프로필이 셸을 한 번 더 띄운 경우). `claude`, 또는 Claude Code 를 돌리는 `node`
+    (npm 설치). 아무 node 나는 아니다: Claude 가 끝난 뒤 칸에서 띄운 개발 서버를 그것으로 알았다 (bin/hivemux-claude-pid, 같은 규칙)"""
     kids = {}
-    for ln in subprocess.run(["ps", "-ax", "-o", "pid=,ppid=,comm="], capture_output=True, text=True, errors="replace").stdout.splitlines():
+    for ln in subprocess.run(["ps", "-ax", "-o", "pid=,ppid=,args="], capture_output=True, text=True, errors="replace",
+                             stdin=subprocess.DEVNULL).stdout.splitlines():
         p = ln.split(None, 2)
         if len(p) == 3:
-            kids.setdefault(p[1], []).append((p[0], p[2]))
+            kids.setdefault(p[1], []).append((p[0], p[2].split()))
     level = [shell_pid]
     for _ in range(2):
         level_next = []
         for pp in level:
-            for pid, comm in kids.get(pp, []):
-                if re.search(r"(^|/)(claude|node)$", comm):
+            for pid, argv in kids.get(pp, []):
+                prog = os.path.basename(argv[0]) if argv else ""
+                script = next((a for a in argv[1:] if not a.startswith("-")), "")
+                if prog == "claude" or (prog == "node" and (os.path.basename(script) == "claude" or "/@anthropic-ai/claude-code/" in script)):
                     return pid
                 level_next.append(pid)
         level = level_next
@@ -972,10 +998,9 @@ def use(name, session=None):
     if name not in ("default", "all"):
         prepare(name)
     # chosen again while at its limit: try it again now / 한도에 걸린 계정을 다시 고름: 지금 다시 써 본다
-    lim = limited()
-    if lim.pop(name, None):
-        write_atomic(LIMITED, "".join(f"{a}\t{u}\n" for a, u in sorted(lim.items())))
-    save(*choice(name, session))
+    set_limited(name, None)
+    with choices_lock():
+        save(*choice(name, session))
     env()
     return restart()
 
@@ -983,12 +1008,13 @@ def use(name, session=None):
 def remove(name):
     if name not in names():
         raise SystemExit(tr(f"'{name}' 계정이 없습니다.", f"No account '{name}'."))
-    g, proj = chosen()
     d = config_dir(name)
     subprocess.run(["claude", "auth", "logout"], env=dict(os.environ, CLAUDE_CONFIG_DIR=d),
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
     shutil.rmtree(d)        # the links go, not what they point at / 링크만 지워지고 가리키는 것은 남는다
-    save("default" if g == name else g, {s: n for s, n in proj.items() if n != name})
+    with choices_lock():
+        g, proj = chosen()
+        save("default" if g == name else g, {s: n for s, n in proj.items() if n != name})
     env()
     return restart()
 
@@ -1001,9 +1027,27 @@ def hidden(path=HIDDEN):
 
 
 def set_hidden(path, name, on):
-    h = hidden(path) | {name} if on else hidden(path) - {name}
-    os.makedirs(DATA, exist_ok=True)
-    write_atomic(path, "".join(n + "\n" for n in sorted(h)))
+    with choices_lock():
+        h = hidden(path) | {name} if on else hidden(path) - {name}
+        write_atomic(path, "".join(n + "\n" for n in sorted(h)))
+
+
+def rename_project(old, new):
+    """What was chosen for a project goes with its new name; before, a renamed project ran on the account for all
+    projects and showed again in the Claude app
+    프로젝트에 고른 것이 새 이름으로 따라간다. 전에는 이름을 바꾼 프로젝트가 모든 프로젝트의 계정으로 돌고 Claude 앱에
+    다시 보였다"""
+    with choices_lock():
+        for path in (PROJECTS, FALLBACK_PROJECTS):
+            try:
+                rows = [ln.rstrip("\n").partition("\t") for ln in open(path)]
+            except OSError:
+                continue
+            if any(p == old for p, _, _ in rows):
+                write_atomic(path, "".join(f"{new if p == old else p}\t{n}\n" for p, _, n in rows if p != new))
+        h = hidden(HIDDEN_PROJECTS)
+        if old in h:
+            write_atomic(HIDDEN_PROJECTS, "".join(n + "\n" for n in sorted(h - {old} | {new})))
 
 
 def rc_panes(panes, on):
@@ -1144,7 +1188,22 @@ def draw(out, rows, sel, here, session, proj, typing, asking, msg, cols, lines, 
     head = (tr(f"프로젝트 {session} 에서 사용할 계정을 선택하십시오.", f"Choose the account for project {session}.") if session
             else tr("모든 프로젝트에서 사용할 계정을 선택하십시오.", "Choose the account for all projects."))
     buf.append(f"  {fg(T2)}{head}\r\n\r\n")
+    # the rows that fit over what is below them (the name or key being typed, a question, the hint): with many
+    # accounts the list ran into them, and the line a pasted API key shows on was drawn over, so a paste looked lost.
+    # The list then scrolls with the selection; ↑ / ↓ say there is more
+    # 아래에 오는 것 (치는 이름이나 키, 질문, 안내) 위에 들어가는 만큼만. 계정이 많으면 목록이 그 위로 내려와, 붙여 넣은
+    # API 키가 보이는 줄이 덮여 붙여 넣기가 안 된 것처럼 보였다. 그러면 목록이 선택을 따라 스크롤되고 ↑ / ↓ 로 더 있다고 알린다
+    below = (3 if keying is not None else 2 if typing is not None
+             else 1 + len(wrap(question(asking)[0], cols - 6)) if asking and not msg else 0)
+    fit = max(3, lines - 5 - below)
+    top = 0 if len(rows) <= fit else max(0, min(sel - fit // 2, len(rows) - fit))
     for i, (key, name, sub) in enumerate(rows):
+        if not top <= i < top + fit:
+            continue
+        if (i == top and top > 0) or (i == top + fit - 1 and i < len(rows) - 1):
+            more = top if i == top else len(rows) - 1 - i
+            buf.append(f"{bg(BG)}   {fg(T3)}{'↑' if i == top else '↓'} {tr(f'{more + 1}개 더', f'{more + 1} more')}\r\n")
+            continue
         on = key == here or (key == "fb" and fallback(session))
         mark = "●" if on else ("+" if key in ("+", "+key") else "○")
         mc = OK if on else T3
@@ -1450,19 +1509,11 @@ def switched(out, n, lines):
 
 
 def popup(client, session):
-    pause = f"/tmp/hivemux-pause-{os.getuid()}-{tmux('display', '-p', '#{pid}').strip()}"   # per tmux server / tmux 서버마다
-    open(pause, "w").close()
-    try:
-        title = tr("계정", "Account") if not session else tr(f"{session} 의 계정", f"Account for {session}")
-        cmd = shlex.join([os.path.realpath(__file__), "--ui"] + ([session] if session else []))
-        subprocess.run([os.path.join(HERE, "hivemux-modal"), client, "-E", "-w", "78", "-h", "20", "-b", "rounded",
-                        "-T", f"#[fg=#e6e9ef,bold] {title} ", "-S", "fg=#5aa9ff", "-s", "bg=#1e2128", cmd],
-                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    finally:
-        try:
-            os.unlink(pause)
-        except OSError:
-            pass
+    title = tr("계정", "Account") if not session else tr(f"{session} 의 계정", f"Account for {session}")
+    cmd = shlex.join([os.path.realpath(__file__), "--ui"] + ([session] if session else []))
+    subprocess.run([os.path.join(HERE, "hivemux-modal"), client, "-E", "-w", "78", "-h", str(max(20, len(names()) + 15)), "-b", "rounded",
+                    "-T", f"#[fg=#e6e9ef,bold] {title} ", "-S", "fg=#5aa9ff", "-s", "bg=#1e2128", cmd],
+                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def main(argv):
@@ -1571,6 +1622,8 @@ def main(argv):
                               "kept out of the Claude app and claude.ai." if on else "shown in the Claude app again.")
               + ((tr(f" 도는 Claude {n}개의 Remote Control 을 끊습니다 (일하는 중이면 끝난 뒤).", f" Disconnecting Remote Control of {n} running Claude(s) (busy ones once done).") if on else
                   tr(f" 도는 Claude {n}개를 Remote Control 에 다시 연결합니다.", f" Connecting {n} running Claude(s) to Remote Control again.")) if n else ""))
+    elif cmd == "rename-project" and len(argv) > 2:
+        rename_project(argv[1], argv[2])
     elif cmd == "current":
         print(resolve(session) if session else chosen()[0])
     elif cmd == "env":

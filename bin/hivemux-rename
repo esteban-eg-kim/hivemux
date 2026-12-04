@@ -28,13 +28,19 @@ t() { "$TMUX_BIN" "$@"; }
 pane="%${2#%}"   # inside prompt templates %1..%9 become the answer, so pass the number only / 입력 칸 명령 안에서는 %1..%9 가 입력값으로 바뀌므로 숫자만 주고받는다
 num="${pane#%}"
 
+# /rename to the pane's Claude the one careful way (bin/hivemux_type.py): through hivemux's mod, else typed only into
+# an empty prompt with no dialog open. It was typed in blind, onto what the person was writing (and Enter sent
+# that) or into an open dialog as an answer. Not sent now: kept for the end of the next turn (flush). 1 then
+# /rename 을 칸의 Claude 에 하나뿐인 조심스러운 길로 (bin/hivemux_type.py): hivemux mod 로, 없으면 입력창이 비고 대화창이
+# 없을 때만 쳐 넣는다. 전에는 그냥 쳐 넣어, 사람이 쓰던 글 뒤에 붙거나 (Enter 가 그 글을 보냈다) 열린 대화창에 대답으로
+# 들어갔다. 지금 못 보내면 다음 턴 끝까지 둔다 (flush). 그때는 1
 send_rename() {
   local name="$1"
-  if ! "$HM_BIN/hivemux-mod" send "$pane" "/rename $name" 2>/dev/null; then
-    t send-keys -t "$pane" -l "/rename $name"
-    t send-keys -t "$pane" Enter
+  if python3 "$HM_BIN/hivemux_type.py" type-in "$pane" "/rename $name" --free 2>/dev/null; then
+    t set -pu -t "$pane" @claude_rename_pending
+  else
+    t set -p -t "$pane" @claude_rename_pending "$name"; return 1
   fi
-  t set -pu -t "$pane" @claude_rename_pending
 }
 
 # Reconnect Remote Control with a name. On a connected session /remote-control opens a menu (Disconnect this
@@ -44,25 +50,40 @@ send_rename() {
 # session / Show QR code / Continue, Continue 에 놓임). 연결이 없던 세션은 이름 없이 바로 연결되므로 메뉴를 다시
 # 연다. 끊고 나서 /remote-control <이름>
 rc_reconnect() {
-  local name="$1" i j
+  local name="$1" i
+  rc_ready || return 1
   for i in 1 2; do
     t send-keys -t "$pane" -l "/remote-control"; t send-keys -t "$pane" Enter
     sleep 2
     if t capture-pane -p -t "$pane" | grep -q 'Disconnect this session'; then
-      for j in 1 2 3; do
-        t capture-pane -p -t "$pane" | grep -q '❯ *Disconnect this session' && break
-        t send-keys -t "$pane" Up; sleep 0.2
-      done
-      t send-keys -t "$pane" Enter; sleep 2
+      rc_pick_disconnect || return 1
+      rc_ready || return 1
       t send-keys -t "$pane" -l "/remote-control $name"; t send-keys -t "$pane" Enter
       return 0
     fi
+    # connected at once (it was not), without the name: open the menu again once the prompt is back
+    # 바로 연결됨 (연결이 없었다), 이름 없이: 입력창이 돌아오면 메뉴를 다시 연다
+    rc_ready || return 1
   done
   return 1
 }
+# In the open Remote Control menu, choose "Disconnect this session". Not found (the menu changed): Esc out of it
+# and fail, rather than Enter on whatever is chosen (it was "Show QR code" or "Continue")
+# 열린 Remote Control 메뉴에서 "Disconnect this session" 을 고른다. 못 찾으면 (메뉴가 바뀜): 고른 것에 Enter 하지
+# 않고 (그것은 "Show QR code" 나 "Continue" 였다) Esc 로 닫고 실패한다
+rc_pick_disconnect() {
+  local j
+  for j in 1 2 3 4; do
+    if t capture-pane -p -t "$pane" | grep -q '❯ *Disconnect this session'; then
+      t send-keys -t "$pane" Enter; sleep 2; return 0
+    fi
+    t send-keys -t "$pane" Up; sleep 0.2
+  done
+  t send-keys -t "$pane" Escape; return 1
+}
 
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}/hivemux"
-claude_pid() { local s; s="$(t display -p -t "$pane" '#{pane_pid}' 2>/dev/null)"; ps -ax -o pid=,ppid=,comm= | awk -v p="$s" '$2 == p && $3 ~ /(^|\/)(claude|node)$/ { print $1; exit }'; }
+. "$(dirname "$(realpath "$0" 2>/dev/null || echo "$0")")/hivemux-claude-pid"   # hivemux_claude_pid <pane>
 # Kept out of the Claude app (bin/hivemux-account hide): this pane, its project or its project's account
 # Claude 앱에서 숨김 (bin/hivemux-account hide): 이 칸, 그 프로젝트, 또는 그 프로젝트의 계정
 hidden_pane() {
@@ -95,14 +116,9 @@ rc_ready() {
   return 1
 }
 rc_disconnect() {
-  local j
   t send-keys -t "$pane" -l "/remote-control"; t send-keys -t "$pane" Enter; sleep 2
   t capture-pane -p -t "$pane" | grep -q 'Disconnect this session' || return 1
-  for j in 1 2 3; do
-    t capture-pane -p -t "$pane" | grep -q '❯ *Disconnect this session' && break
-    t send-keys -t "$pane" Up; sleep 0.2
-  done
-  t send-keys -t "$pane" Enter; sleep 2
+  rc_pick_disconnect
 }
 # @claude_rc_off holds the Claude process it was done for: a restart or a resume connects again at start
 # @claude_rc_off 에는 끊어 준 Claude 프로세스를 둔다: 다시 시작하거나 재개하면 시작할 때 다시 연결된다
@@ -113,7 +129,7 @@ rc_off() {
     on) rc_disconnect; [ "$(rc_state)" = off ] || return 1 ;;
     *) return 1 ;;
   esac
-  t set -p -t "$pane" @claude_rc_off "$(claude_pid)"
+  t set -p -t "$pane" @claude_rc_off "$(hivemux_claude_pid "$pane")"
 }
 
 case "$1" in
@@ -140,44 +156,37 @@ case "$1" in
     [ -z "$cur" ] && cur="$("$HM_BIN/hivemux-sidebar-view" --name "$pane" 2>/dev/null)"
     proj="$(t display -p -t "$pane" '#{session_name}')"
     st="$(t show -pqv -t "$pane" @claude_state)"
-    # Centered popup (tmux 3.3+); fall back to the status-line prompt.
-    # 화면 가운데 팝업 (tmux 3.3+). 안 되면 상태줄 입력 칸으로.
-    # Choose by popup support, not by the popup's exit status (cancel returns non-zero)
-    # 팝업이 끝난 결과(취소 포함)로 판단하지 않고, 팝업 기능이 있는지로만 고른다
-    if t list-commands display-popup 2>/dev/null | grep -q -- '-b border-lines'; then
-      # Pause sidebar drawing while the popup is open (each redraw would flicker it)
-      # 팝업이 떠 있는 동안 사이드바 애니메이션을 멈춘다 (다시 그릴 때마다 팝업이 깜빡이므로)
-      pause="/tmp/hivemux-pause-$(id -u)-$(t display -p '#{pid}')"   # per tmux server / tmux 서버마다
-      : > "$pause"; trap 'rm -f "$pause"' EXIT
-      "$HM_BIN/hivemux-modal" "$client" -E -w 64 -h 11 -b rounded \
-        -T "#[fg=#e6e9ef,bold] $(say "작업 이름 바꾸기" "Rename task") " -S "fg=#5aa9ff" -s "bg=#1e2128" \
-        "$HM_BIN/hivemux-rename-ui" "$num" "$cur" "$proj" "$st" 2>/dev/null || true   # cancel (Esc) is not an error / 취소(Esc)도 정상 종료
-    else
-      t command-prompt ${client:+-t "$client"} -I "$cur" -p "$(say "작업 이름:" "Task name:")" \
-        "set -g @hivemux-name-input-$num '%%' ; run-shell -b '$HM_BIN/hivemux-rename apply $num'"
-    fi
+    # Centered popup: tmux 3.3 or newer (hivemux needs it), so always the popup; the status-line prompt for older tmux built a command from the typed text, and quotes in it broke out
+    # 화면 가운데 팝업: tmux 3.3 이상 (hivemux 에 필요) 이니 늘 팝업. 오래된 tmux 용 상태줄 입력은 친 글로 명령을 만들어, 그 안의 따옴표가 빠져나갔다
+    "$HM_BIN/hivemux-modal" "$client" -E -w 64 -h 11 -b rounded \
+      -T "#[fg=#e6e9ef,bold] $(say "작업 이름 바꾸기" "Rename task") " -S "fg=#5aa9ff" -s "bg=#1e2128" \
+      "$HM_BIN/hivemux-rename-ui" "$num" "$cur" "$proj" "$st" 2>/dev/null || true   # cancel (Esc) is not an error / 취소(Esc)도 정상 종료
     ;;
   apply)
     name="$(t show -gqv "@hivemux-name-input-$num" | tr -d '\n' | sed 's/^ *//; s/ *$//')"
     t set -gu "@hivemux-name-input-$num"
     [ -n "$name" ] || exit 0
     t set -p -t "$pane" @claude_name "$name"
+    # shown through a tmux format: a # in the name is doubled, else #(...) in it ran / tmux 형식으로 보인다: 이름의 # 은 두 번. 아니면 그 안의 #(...) 가 실행됐다
+    shown="${name//#/##}"
     st="$(t show -pqv -t "$pane" @claude_state)"
     case "$st" in
-      idle|done) send_rename "$name"; t display -d 1500 "$(say "이름 변경" "Renamed"): $name" ;;
+      idle|done)
+        if send_rename "$name"; then t display -d 1500 "$(say "이름 변경" "Renamed"): $shown"
+        else t display -d 2500 "$(say "입력창에 쓰던 글이 있어, 이번 턴이 끝나면 Claude 에도 보냅니다" "You have a draft in the prompt; Claude gets the name once the next turn ends"): $shown"; fi ;;
       # with hivemux's mod it runs once Claude is free, typed into nothing (bin/hivemux-mod)
       # hivemux mod 가 있으면 Claude 가 한가해질 때 실행된다. 어디에도 쳐 넣지 않는다 (bin/hivemux-mod)
       *) if "$HM_BIN/hivemux-mod" send "$pane" "/rename $name" 2>/dev/null; then
-           t display -d 1500 "$(say "이름 변경 (작업이 끝나면 Claude 에도)" "Renamed (in Claude once it finishes)"): $name"; exit 0
+           t display -d 1500 "$(say "이름 변경 (작업이 끝나면 Claude 에도)" "Renamed (in Claude once it finishes)"): $shown"; exit 0
          fi
          t set -p -t "$pane" @claude_rename_pending "$name"
-         t display -d 2500 "$(say "Claude가 작업 중이라 끝나면 이름을 보냅니다" "Claude is busy; will rename when it finishes"): $name" ;;
+         t display -d 2500 "$(say "Claude가 작업 중이라 끝나면 이름을 보냅니다" "Claude is busy; will rename when it finishes"): $shown" ;;
     esac
     ;;
   flush)
     name="$(t show -pqv -t "$pane" @claude_rename_pending)"
     [ -n "$name" ] || exit 0
-    sleep 1.5   # wait until the turn ends and the prompt is back / 응답이 끝나고 입력창이 돌아올 때까지
+    python3 "$HM_BIN/hivemux_type.py" wait-free "$pane" 4   # until the turn ends and the prompt is back / 응답이 끝나고 입력창이 돌아올 때까지
     [ "$(t show -pqv -t "$pane" @claude_state)" = done ] || [ "$(t show -pqv -t "$pane" @claude_state)" = idle ] || exit 0
     send_rename "$name"
     ;;
@@ -206,7 +215,7 @@ case "$1" in
     # again, and it needs no name / Claude 앱에서 숨김: 새 프로세스나 새 연결이면 다시 끊는다. 이름도 필요 없다
     if hidden_pane; then
       [ -n "$bridge" ] && t set -p -t "$pane" @claude_rc_bridge "$bridge"
-      if [ "$(t show -pqv -t "$pane" @claude_rc_off)" != "$(claude_pid)" ] || { [ -n "$bridge" ] && [ "$seen" != "$bridge" ]; }; then
+      if [ "$(t show -pqv -t "$pane" @claude_rc_off)" != "$(hivemux_claude_pid "$pane")" ] || { [ -n "$bridge" ] && [ "$seen" != "$bridge" ]; }; then
         sleep 1.5; rc_off
       fi
       exit 0
@@ -219,11 +228,13 @@ case "$1" in
         name="$(grep -o '"type":"custom-title","customTitle":"[^"]*"' "$tr_" 2>/dev/null | tail -1 | cut -d'"' -f8)"
         [ -n "$name" ] || name="$("$HM_BIN/hivemux-sidebar-view" --name "$pane" 2>/dev/null | tr -d '\n')"
         case "$name" in ""|"새 대화"|"new chat") ;; *)
-          sleep 1.5   # wait until the turn ends and the prompt is back / 응답이 끝나고 입력창이 돌아올 때까지
+          python3 "$HM_BIN/hivemux_type.py" wait-free "$pane" 4   # until the turn ends and the prompt is back / 응답이 끝나고 입력창이 돌아올 때까지
           st="$(t show -pqv -t "$pane" @claude_state)"
           [ "$st" = done ] || [ "$st" = idle ] || { t set -p -t "$pane" @claude_rc_bridge "$seen"; exit 0; }
           t set -p -t "$pane" @claude_rc_bridge reconnecting
-          rc_reconnect "$name"
+          # not done (a draft in the prompt, a dialog, the menu changed): tried again at the next turn's end
+          # 못 함 (입력창에 쓰던 글, 대화창, 메뉴가 바뀜): 다음 턴 끝에 다시
+          rc_reconnect "$name" || t set -p -t "$pane" @claude_rc_bridge "$seen"
           t set -p -t "$pane" @claude_autonamed "$sid"
           exit 0 ;;
         esac
@@ -235,7 +246,7 @@ case "$1" in
     # nothing to go by yet ("new chat"): try again at the next Stop / 아직 이름 거리가 없음 ("새 대화"): 다음 Stop 에 다시
     case "$name" in ""|"새 대화"|"new chat") exit 0 ;; esac
     t set -p -t "$pane" @claude_autonamed "$sid"
-    sleep 1.5   # wait until the turn ends and the prompt is back / 응답이 끝나고 입력창이 돌아올 때까지
+    python3 "$HM_BIN/hivemux_type.py" wait-free "$pane" 4   # until the turn ends and the prompt is back / 응답이 끝나고 입력창이 돌아올 때까지
     st="$(t show -pqv -t "$pane" @claude_state)"
     [ "$st" = done ] || [ "$st" = idle ] || { t set -pu -t "$pane" @claude_autonamed; exit 0; }
     send_rename "$name"

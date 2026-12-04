@@ -8,7 +8,10 @@
 # Skip restore once: touch ~/tmux_no_auto_restore
 
 # tmux server inherits this env; make sure claude/brew are on PATH
-export PATH="$HOME/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+# first, but each folder once: an attach or connect started from a shell one made added them again each time
+# 앞에 두되 폴더마다 한 번: attach 나 connect 가 띄운 셸에서 다시 띄우면 그때마다 또 붙었다
+PATH="$(printf '%s' "$HOME/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH" | awk -v RS=: '$0 != "" && !s[$0]++ { printf "%s%s", n++ ? ":" : "", $0 }')"
+export PATH
 # ...and this open-file limit. macOS gives 256: a server with 50 windows uses half of it for its panes, and
 # a terminal resize (a hook run per window) ran out, so the hooks failed with "returned 1"
 # ...이 열린 파일 한도도 물려받는다. macOS 는 256 이다: 창 50개면 칸만으로 절반을 쓰고, 터미널 크기를 바꾸면
@@ -59,6 +62,9 @@ start_server() {
   if ! err="$(t new-session -d -s 0 2>&1)"; then
     t has-session 2>/dev/null && return      # it is up after all / 결국 떠 있음
     printf '\n\n  hivemux: %s\n  %s\n\n' "$(say "tmux 를 시작하지 못했습니다" "could not start tmux")" "$err"
+    # the shell keeps this pid, so the start lock is let go first: else every other window waited on it for good
+    # 셸이 이 pid 를 이어 가므로 시작 잠금을 먼저 놓는다. 아니면 다른 창들이 끝없이 기다렸다
+    rm -rf "${LOCK:?}"
     exec "${SHELL:-/bin/zsh}" -l
   fi
   t set -g @hivemux-starting 1      # bin/hivemux-sidebar leaves "0" alone meanwhile / 그동안 bin/hivemux-sidebar 가 "0" 을 건드리지 않는다

@@ -5,9 +5,12 @@
 #                                                      이름 입력 칸 띄우기 (지금 이름이 채워짐)
 #   hivemux-rename-project apply  <session> <name>     rename it
 #                                                      이름 바꾸기
-# Apply: tmux rename-session, keep its place in the sidebar order (session-order), save the
-# pane -> Claude mapping and the tmux-resurrect layout under the new name (so a reboot restores it).
-# 적용: tmux rename-session, 사이드바 순서(session-order)의 자리 유지, 칸 -> Claude 매핑과
+# Apply: tmux rename-session; what is kept by the project's name goes with it: its place in the sidebar order
+# (bin/hivemux-order), its account, fallback and hiding (bin/hivemux-account), its Claudes clocked out by themselves
+# (bin/hivemux-shift); save the pane -> Claude mapping and the tmux-resurrect layout under the new name (so a reboot
+# restores it).
+# 적용: tmux rename-session. 프로젝트 이름으로 적어 둔 것이 따라간다: 사이드바 순서의 자리 (bin/hivemux-order),
+# 계정, 이어 갈 계정, 숨김 (bin/hivemux-account), 혼자 퇴근한 Claude (bin/hivemux-shift). 칸 -> Claude 매핑과
 # tmux-resurrect 배치를 새 이름으로 저장 (재부팅해도 새 이름으로 복원).
 # Exit status of apply: 0 renamed, 3 the name is taken, 2 bad input.
 # apply 종료 코드: 0 바꿈, 3 이미 있는 이름, 2 잘못된 입력.
@@ -17,25 +20,17 @@ TMUX_BIN="$(command -v tmux || echo /opt/homebrew/bin/tmux)"
 # 화면 언어: HIVEMUX_LANG > tmux @hivemux-lang (hivemux setup 이 정함) > LANG
 say() { local v="${HIVEMUX_LANG:-$("$TMUX_BIN" show -gqv @hivemux-lang 2>/dev/null)}"; if [[ "${v:-$LANG}" == ko* ]]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
 t() { "$TMUX_BIN" "$@"; }
-ORDER="${XDG_DATA_HOME:-$HOME/.local/share}/hivemux/session-order"
 
 case "$1" in
   prompt)
     sess="$2"; client="$3"
     t has-session -t "=$sess" 2>/dev/null || exit 0
     dir="$(t display -p -t "=$sess:" '#{session_path}')"
-    if t list-commands display-popup 2>/dev/null | grep -q -- '-b border-lines'; then
-      # Pause sidebar drawing while the popup is open (each redraw would flicker it)
-      # 팝업이 떠 있는 동안 사이드바 애니메이션을 멈춘다 (다시 그릴 때마다 팝업이 깜빡이므로)
-      pause="/tmp/hivemux-pause-$(id -u)-$(t display -p '#{pid}')"   # per tmux server / tmux 서버마다
-      : > "$pause"; trap 'rm -f "$pause"' EXIT
-      "$HM_BIN/hivemux-modal" "$client" -E -w 64 -h 11 -b rounded \
-        -T "#[fg=#e6e9ef,bold] $(say "프로젝트 이름 바꾸기" "Rename project") " -S "fg=#5aa9ff" -s "bg=#1e2128" \
-        "$(printf '%q ' "$HM_BIN/hivemux-rename-project-ui" "$sess" "$dir")" 2>/dev/null || true   # cancel (Esc) is not an error / 취소(Esc)도 정상 종료
-    else
-      t command-prompt ${client:+-t "$client"} -I "$sess" -p "$(say "프로젝트 이름:" "Project name:")" \
-        "run-shell -b \"'$HM_BIN/hivemux-rename-project' apply '$sess' '%%'\""
-    fi
+    # tmux 3.3 or newer (hivemux needs it), so always the popup; the status-line prompt for older tmux built a command from the typed text, and quotes in it broke out
+    # tmux 3.3 이상 (hivemux 에 필요) 이니 늘 팝업. 오래된 tmux 용 상태줄 입력은 친 글로 명령을 만들어, 그 안의 따옴표가 빠져나갔다
+    "$HM_BIN/hivemux-modal" "$client" -E -w 64 -h 11 -b rounded \
+      -T "#[fg=#e6e9ef,bold] $(say "프로젝트 이름 바꾸기" "Rename project") " -S "fg=#5aa9ff" -s "bg=#1e2128" \
+      "$(printf '%q ' "$HM_BIN/hivemux-rename-project-ui" "$sess" "$dir")" 2>/dev/null || true   # cancel (Esc) is not an error / 취소(Esc)도 정상 종료
     ;;
   apply)
     old="$2"
@@ -45,11 +40,13 @@ case "$1" in
     [ "$old" = "$new" ] && exit 0
     t has-session -t "=$old" 2>/dev/null || exit 2
     t has-session -t "=$new" 2>/dev/null && exit 3
-    t rename-session -t "=$old" "$new" || exit 2
-    # keep its place in the sidebar order / 사이드바 순서의 자리 유지
-    if [ -f "$ORDER" ]; then
-      awk -v o="$old" -v n="$new" '$0==o{$0=n} {print}' "$ORDER" > "$ORDER.tmp.$$" && mv -f "$ORDER.tmp.$$" "$ORDER"
-    fi
+    # tmux reads a name as a format: a # in it is doubled, else #(...) in it ran and the name came out changed (the files below then had another name than the session)
+    # tmux 는 이름을 형식으로 읽는다: 그 안의 # 은 두 번. 아니면 #(...) 가 실행되고 이름이 바뀌어 나왔다 (그러면 아래 파일들의 이름이 세션과 달랐다)
+    t rename-session -t "=$old" "${new//#/##}" || exit 2
+    # each under its own file's lock / 저마다 자기 파일의 잠금 안에서
+    "$HM_BIN/hivemux-order" rename "$old" "$new" >/dev/null 2>&1
+    "$HM_BIN/hivemux-account" rename-project "$old" "$new" >/dev/null 2>&1
+    "$HM_BIN/hivemux-shift" rename "$old" "$new" >/dev/null 2>&1
     # save under the new name now, not at the next autosave / 다음 자동 저장을 기다리지 않고 새 이름으로 저장
     "$HM_BIN/hivemux-panes" save >/dev/null 2>&1
     save="$(t show -gqv @resurrect-save-script-path)"
@@ -57,7 +54,8 @@ case "$1" in
     t refresh-client -S 2>/dev/null
     t list-panes -a -F '#{pane_pid} #{pane_title} #{m:*hivemux-sidebar-view*,#{pane_start_command}}' 2>/dev/null | awk '$2=="hivemux-sidebar" && $3==1{print $1}' |
       while read -r p; do kill -USR1 "$p" 2>/dev/null; done
-    t display -d 1500 "$(say "프로젝트 이름 변경" "Project renamed"): $new"
+    # a tmux format: a # in the name is doubled, else #(...) in it ran / tmux 형식: 이름의 # 은 두 번. 아니면 그 안의 #(...) 가 실행됐다
+    t display -d 1500 "$(say "프로젝트 이름 변경" "Project renamed"): ${new//#/##}"
     ;;
   *) echo "usage: $0 prompt <session> [client] | apply <session> <name>" >&2; exit 2 ;;
 esac

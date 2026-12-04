@@ -70,6 +70,36 @@ def backdrop(win):
         signal.pause()
 
 
+def pause_dir():
+    """Where open popups say so, one file per popup named by its opener's pid, so the sidebars stop drawing
+    under them (bin/hivemux_sidebar_view.py paused()). Per tmux server. A file whose process is gone counts
+    for nothing, so a popup killed without cleaning up cannot pause the sidebars for good, and one popup
+    closing does not unpause another still open
+    열린 팝업이 알리는 곳. 팝업마다 연 프로세스의 pid 이름의 파일 하나라, 사이드바가 그 아래서 그리기를 멈춘다
+    (bin/hivemux_sidebar_view.py paused()). tmux 서버마다. 프로세스가 없는 파일은 세지 않으니, 정리 없이 죽은
+    팝업이 사이드바를 영영 멈추지 않고, 한 팝업이 닫혀도 아직 열린 다른 팝업의 멈춤은 그대로다"""
+    return "/tmp/hivemux-pauses-%d-%s" % (os.getuid(), tmux("display", "-p", "#{pid}").strip())
+
+
+def popup(client, popup):
+    """display-popup with the sidebars paused under it / 사이드바를 멈춘 채 display-popup"""
+    mark = os.path.join(pause_dir(), str(os.getpid()))
+    try:
+        os.makedirs(os.path.dirname(mark), mode=0o700, exist_ok=True)
+        open(mark, "w").close()
+    except OSError:
+        mark = None             # drawing on under it is only a flicker / 아래서 계속 그려도 깜빡임뿐이다
+    try:
+        return subprocess.run([TMUX, "display-popup", *(["-c", client] if client else []), *popup],
+                              stdin=subprocess.DEVNULL).returncode
+    finally:
+        if mark:
+            try:
+                os.remove(mark)
+            except OSError:
+                pass
+
+
 def main(argv):
     if argv[:1] == ["--backdrop"]:
         backdrop(argv[1] if len(argv) > 1 else "")
@@ -77,10 +107,12 @@ def main(argv):
     if not argv:
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 2
-    client, popup = argv[0], argv[1:]
+    client, args = argv[0], argv[1:]
+    # closed from outside (the opener killed): still take the pause mark off / 밖에서 닫혀도 (연 쪽이 죽음) 멈춤 표시는 지운다
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, lambda *_: sys.exit(0))
     if not client or not bleeds():   # no client to show it on, or no need: a plain popup / 띄울 화면을 모르거나 필요 없으면 그냥 팝업
-        return subprocess.run([TMUX, "display-popup", *(["-c", client] if client else []), *popup],
-                              stdin=subprocess.DEVNULL).returncode
+        return popup(client, args)
     sess, prev = (tmux("display", "-p", "-c", client, f"#{{session_name}}{US}#{{window_id}}").strip().split(US) + ["", ""])[:2]
     here = os.path.realpath(__file__)
     win = ""
@@ -95,7 +127,7 @@ def main(argv):
             time.sleep(0.025)
         tmux("select-window", "-t", win)
     try:
-        subprocess.run([TMUX, "display-popup", "-c", client, *popup], stdin=subprocess.DEVNULL)
+        popup(client, args)
     finally:
         if win:
             # back to the window, unless the popup took the client elsewhere (hm switches sessions)

@@ -15,7 +15,7 @@ states.log, files.log) 는 아무것도 잃지 않는다: 새해가 되면 지�
 장부의 줄은 epoch 로 시작한다 (그 뒤 빈칸이나 탭). bash 로 쓰는 곳은 덧붙이기만 한다 (bin/hivemux-hook).
 옮기기는 여기서, 그 장부를 쓰거나 읽는 파이썬이 한다.
 """
-import glob, os, re, time
+import fcntl, glob, os, re, time
 
 LOG_MOST = 1 << 20          # a log's size before it is turned over / 기록을 돌리는 크기
 
@@ -69,14 +69,27 @@ def archives(path):
 
 
 def _split(path, src, this):
+    """src's lines to their years' files (and this year's back to path), then src away. A writer that had src open
+    may still add a line while it is read: src goes only once a read finds nothing more, in place of waiting a
+    moment and hoping (the hook writes these with >>)
+    src 의 줄을 그 해의 파일로 (올해 것은 path 로) 옮기고 src 를 지운다. src 를 열어 둔 쪽이 읽는 동안 줄을 더할 수
+    있다: 더 읽을 것이 없을 때에만 지운다. 잠깐 기다리고 바라지 않는다 (훅이 >> 로 쓴다)"""
     keep, old = [], {}
     with open(src, errors="replace") as f:
-        for line in f:
-            t = _epoch(line)
-            if t is not None and _year(t) < this:
-                old.setdefault(_year(t), []).append(line)
-            else:
-                keep.append(line)
+        while True:
+            got = f.readlines()
+            for line in got:
+                t = _epoch(line)
+                if t is not None and _year(t) < this:
+                    old.setdefault(_year(t), []).append(line)
+                else:
+                    keep.append(line)
+            if not got:
+                time.sleep(0.05)        # one more look for a write that was under way / 쓰던 중인 것을 한 번 더 본다
+                if not f.readlines():
+                    break
+                f.seek(0)
+                keep, old = [], {}
     for y, lines in old.items():
         with open(archive(path, y), "a") as f:
             f.writelines(lines)
@@ -92,19 +105,31 @@ def roll(path):
     새해가 되면 지난해들의 줄을 path 에서 옮긴다. 먼저 옆으로 옮겨서 (그 사이 덧붙이는 쪽은 새 파일을 만들고, 이미
     열었던 쪽은 옮긴 파일에 이어 쓴다) 줄을 잃지 않는다"""
     this = _year(time.time())
-    try:
-        # one left by a run that was cut short / 중간에 끊긴 것이 남긴 것
-        for left in glob.glob(glob.escape(path) + ".rolling-*"):
-            if time.time() - os.path.getmtime(left) > 60:
-                _split(path, left, this)
+
+    def due():
+        if glob.glob(glob.escape(path) + ".rolling-*"):
+            return True
         with open(path, errors="replace") as f:
             t = _epoch(f.readline())
-        if t is None or _year(t) >= this:
+        return t is not None and _year(t) < this
+    try:
+        if not due():
             return
-        moved = f"{path}.rolling-{os.getpid()}"
-        os.rename(path, moved)
-        time.sleep(0.2)
-        _split(path, moved, this)
+        # alone, from the sidebars, the office and the team together: two that each split the same moved file put
+        # a whole year in twice. Under the lock a moved file left over is one whose run was cut short
+        # 혼자 한다 (사이드바, 사무실, 팀이 함께 읽는다): 둘이 같은 옮긴 파일을 각자 나누면 한 해가 두 번 들어갔다. 잠금
+        # 안에서 남아 있는 옮긴 파일은 중간에 끊긴 것이다
+        with open(path + ".roll-lock", "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            for left in glob.glob(glob.escape(path) + ".rolling-*"):
+                _split(path, left, this)
+            with open(path, errors="replace") as f:
+                t = _epoch(f.readline())
+            if t is None or _year(t) >= this:
+                return
+            moved = f"{path}.rolling-{os.getpid()}"
+            os.rename(path, moved)
+            _split(path, moved, this)
     except OSError:
         pass
 

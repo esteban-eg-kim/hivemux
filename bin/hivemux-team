@@ -57,6 +57,7 @@ the name the others message it by. After a reboot or an update hivemux resumes i
 import json, os, re, shlex, shutil, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import hivemux_usage        # token usage index, kept after transcripts are deleted / 기록이 지워져도 남는 토큰 사용량 색인
+from hivemux_type import PASTED_RE, mark_typed, was_typed, prompt_free, type_in, wait_free   # one way to type into a Claude / Claude 에 치는 단 하나의 길
 import hivemux_logs          # ledgers that move earlier years out (handoffs.log, states.log, files.log, honey.log)
 # 지난해를 옮기는 장부
 
@@ -117,7 +118,20 @@ EFFORT_X = {"low": .7, "medium": 1, "high": 1.3, "xhigh": 1.6, "max": 2}
 
 
 def kind_of(role):
-    """The kind of a role: as set, else read from what it is / 역할 종류: 정한 대로, 없으면 무엇인지 보고"""
+    """The kind of a role: as set (kind = "..."; the team page sets it), else from its flags: the lead, read-only is a
+    check, the rest build. Not guessed from its name: "qa" in "aquarium" made it a check
+    역할 종류: 정한 대로 (kind = "...". 팀 화면이 정한다). 없으면 표시로: 리드, 읽기 전용은 검사, 나머지는 만들기.
+    이름으로 짐작하지 않는다: "aquarium" 의 "qa" 때문에 검사가 됐다"""
+    if role.get("kind") in KINDS:
+        return role["kind"]
+    if role.get("lead"):
+        return "lead"
+    return "check" if role.get("readonly") else "build"
+
+
+def _old_kind(role):
+    """How kinds were guessed from names before 0.1.106: only to write down once what a team had (load)
+    0.1.106 전에 이름으로 종류를 짐작하던 방식: 팀이 갖고 있던 것을 한 번 적어 두는 데만 쓴다 (load)"""
     if role.get("kind") in KINDS:
         return role["kind"]
     if role.get("lead"):
@@ -225,50 +239,218 @@ def die(msg):
 
 # ── team.toml: the subset templates use (Python 3.9 on macOS has no tomllib) ─────────────────────────────
 # ── team.toml: 템플릿이 쓰는 부분만 (macOS 의 Python 3.9 에는 tomllib 이 없다) ────────────────────────────
-def _value(s, i):
-    """Parse one value at s[i:]: "string", number, true/false, [array], {inline table}. Returns (value, next i)."""
-    while s[i] in " \t\n":
-        i += 1
-    c = s[i]
-    if c == '"':
-        out, i = [], i + 1
-        while s[i] != '"':
-            if s[i] == "\\":
-                i += 1
-                out.append({"n": "\n", "t": "\t", '"': '"', "\\": "\\"}.get(s[i], s[i]))
+# A small reader of the TOML a person may write: comments anywhere, "basic" and 'literal' strings (also the
+# triple-quoted ones over lines), escapes, numbers with _, arrays and inline tables over lines, quoted and dotted
+# keys, [a.b] and [[a]]. The one before read line by line: a single-quoted string failed, a "[" or "{" inside a
+# string made it read on into the next lines, and a "#" after a \" ended the line. Errors say the line
+# 사람이 쓸 만한 TOML 을 읽는다: 어디든 주석, "기본" 과 '그대로' 문자열 (세 따옴표로 여러 줄도), 이스케이프, _ 가
+# 든 숫자, 여러 줄 배열과 인라인 표, 따옴표나 점이 든 키, [a.b] 와 [[a]]. 전의 것은 줄 단위로 읽어, 작은따옴표
+# 문자열에서 실패했고, 문자열 안의 "[" 나 "{" 때문에 다음 줄까지 읽어 들였고, \" 뒤의 "#" 에서 줄이 끝났다.
+# 오류는 줄 번호를 말한다
+class _Toml:
+    ESC = {"b": "\b", "t": "\t", "n": "\n", "f": "\f", "r": "\r", '"': '"', "\\": "\\", "e": "\x1b"}
+    BARE = re.compile(r"[A-Za-z0-9_-]+")
+    NUM = re.compile(r"[+-]?(inf|nan|0x[0-9A-Fa-f_]+|0o[0-7_]+|0b[01_]+|"
+                     r"\d[\d_]*(\.\d[\d_]*)?([eE][+-]?\d[\d_]*)?)")
+
+    def __init__(self, text):
+        self.s, self.i = text.replace("\r\n", "\n"), 0
+
+    def fail(self, what):
+        raise ValueError(f"team.toml line {self.s.count(chr(10), 0, self.i) + 1}: {what}")
+
+    def peek(self, n=1):
+        return self.s[self.i:self.i + n]
+
+    def blank(self, lines=False):
+        """Skip spaces (and with lines, line ends and comments) / 공백 (lines 면 줄 끝과 주석도) 을 넘긴다"""
+        while self.i < len(self.s):
+            c = self.s[self.i]
+            if c in " \t" or (lines and c == "\n"):
+                self.i += 1
+            elif c == "#":
+                while self.i < len(self.s) and self.s[self.i] != "\n":
+                    self.i += 1
             else:
-                out.append(s[i])
-            i += 1
-        return "".join(out), i + 1
-    if c in "[{":
-        close, items, i = "]" if c == "[" else "}", [] if c == "[" else {}, i + 1
+                break
+
+    def eol(self):
+        self.blank()
+        if self.i < len(self.s) and self.s[self.i] != "\n":
+            self.fail("unexpected " + repr(self.peek(12)))
+
+    def key(self):
+        """A dotted key as its parts / 점으로 이은 키를 조각들로"""
+        parts = []
         while True:
-            while s[i] in " \t\n,":
-                i += 1
-            if s[i] == close:
-                return items, i + 1
-            if c == "[":
-                v, i = _value(s, i)
-                items.append(v)
+            self.blank()
+            c = self.peek()
+            if c in ('"', "'"):
+                parts.append(self.string())
             else:
-                m = re.compile(r"\s*([A-Za-z0-9_-]+)\s*=").match(s, i)
-                v, i = _value(s, m.end())
-                items[m.group(1)] = v
-    m = re.compile(r"true|false|-?\d+(\.\d+)?").match(s, i)
-    if not m:
-        raise ValueError("bad value near: " + s[i:i + 20])
-    t = m.group(0)
-    return (t == "true") if t in ("true", "false") else (float(t) if "." in t else int(t)), m.end()
+                m = self.BARE.match(self.s, self.i)
+                if not m:
+                    self.fail("a key expected near " + repr(self.peek(12)))
+                parts.append(m.group(0))
+                self.i = m.end()
+            self.blank()
+            if self.peek() != ".":
+                return parts
+            self.i += 1
 
+    def string(self):
+        q = self.s[self.i]
+        multi = self.peek(3) == q * 3
+        self.i += 3 if multi else 1
+        if multi and self.peek() == "\n":                  # a line end right after the quotes is left out / 따옴표 바로 뒤 줄 끝은 뺀다
+            self.i += 1
+        out = []
+        while True:
+            if self.i >= len(self.s):
+                self.fail("a string is not closed")
+            c = self.s[self.i]
+            if multi and self.peek(3) == q * 3:
+                # up to two more quotes right before the closing three belong to the string ("""a""""" is a"")
+                # 닫는 셋 바로 앞의 따옴표 둘까지는 문자열의 것이다 ("""a""""" 는 a"")
+                j = self.i
+                while self.s[j:j + 1] == q:
+                    j += 1
+                if j - self.i > 5:
+                    self.fail("too many quotes")
+                out.append(q * (j - self.i - 3))
+                self.i = j
+                return "".join(out)
+            if not multi and c == q:
+                self.i += 1
+                return "".join(out)
+            if c == "\n" and not multi:
+                self.fail("a line end inside a string")
+            if c == "\\" and q == '"':
+                n = self.s[self.i + 1:self.i + 2]
+                if n in self.ESC:
+                    out.append(self.ESC[n])
+                    self.i += 2
+                elif n in ("u", "U"):
+                    size = 4 if n == "u" else 8
+                    try:
+                        out.append(chr(int(self.s[self.i + 2:self.i + 2 + size], 16)))
+                    except ValueError:
+                        self.fail("a bad \\" + n + " escape")
+                    self.i += 2 + size
+                elif multi and n in (" ", "\t", "\n"):          # a line-ending backslash / 줄 끝 역슬래시
+                    j = self.i + 1
+                    while j < len(self.s) and self.s[j] in " \t":
+                        j += 1
+                    if self.s[j:j + 1] != "\n":
+                        self.fail("a bad escape")
+                    self.i = j
+                    while self.i < len(self.s) and self.s[self.i] in " \t\n":
+                        self.i += 1
+                else:
+                    self.fail("a bad escape \\" + n)
+                continue
+            out.append(c)
+            self.i += 1
 
-def _strip_comment(line):
-    q = False
-    for i, ch in enumerate(line):
-        if ch == '"' and (i == 0 or line[i - 1] != "\\"):
-            q = not q
-        elif ch == "#" and not q:
-            return line[:i]
-    return line
+    def value(self):
+        self.blank()
+        c = self.peek()
+        if c in ('"', "'"):
+            return self.string()
+        if c == "[":
+            self.i += 1
+            items = []
+            while True:
+                self.blank(lines=True)
+                if self.peek() == "]":
+                    self.i += 1
+                    return items
+                items.append(self.value())
+                self.blank(lines=True)
+                if self.peek() == ",":
+                    self.i += 1
+                elif self.peek() != "]":
+                    self.fail("a , or ] expected in an array")
+        if c == "{":
+            self.i += 1
+            table = {}
+            self.blank(lines=True)
+            if self.peek() == "}":
+                self.i += 1
+                return table
+            while True:
+                self.put(table, self.key())
+                self.blank(lines=True)
+                if self.peek() == "}":
+                    self.i += 1
+                    return table
+                if self.peek() != ",":
+                    self.fail("a , or } expected in an inline table")
+                self.i += 1
+                self.blank(lines=True)
+        for word, v in (("true", True), ("false", False)):
+            if self.s.startswith(word, self.i) and not self.BARE.match(self.s, self.i + len(word)):
+                self.i += len(word)
+                return v
+        m = self.NUM.match(self.s, self.i)
+        if not m or self.BARE.match(self.s, m.end()):
+            self.fail("a value expected near " + repr(self.peek(12)))
+        self.i = m.end()
+        t = m.group(0).replace("_", "")
+        if t.lstrip("+-") in ("inf", "nan"):
+            return float(t)
+        if t[:2] in ("0x", "0o", "0b"):
+            return int(t, 0)
+        return float(t) if any(x in t for x in ".eE") else int(t)
+
+    def put(self, table, parts):
+        """key = value into table, making the tables a dotted key goes through / 점 키가 지나는 표를 만들며 넣는다"""
+        for p in parts[:-1]:
+            table = table.setdefault(p, {})
+            if not isinstance(table, dict):
+                self.fail(f"{p} is not a table")
+        self.blank()
+        if self.peek() != "=":
+            self.fail("= expected after " + ".".join(parts))
+        self.i += 1
+        if parts[-1] in table:
+            self.fail(".".join(parts) + " is given twice")
+        table[parts[-1]] = self.value()
+
+    def parse(self):
+        root = cur = {}
+        while True:
+            self.blank(lines=True)
+            if self.i >= len(self.s):
+                return root
+            if self.peek(2) == "[[":
+                self.i += 2
+                parts = self.key()
+                if self.peek(2) != "]]":
+                    self.fail("]] expected")
+                self.i += 2
+                t = root
+                for p in parts[:-1]:
+                    t = t.setdefault(p, {})
+                    t = t[-1] if isinstance(t, list) else t
+                cur = {}
+                arr = t.setdefault(parts[-1], [])
+                if not isinstance(arr, list):
+                    self.fail(".".join(parts) + " is not an array of tables")
+                arr.append(cur)
+            elif self.peek() == "[":
+                self.i += 1
+                parts = self.key()
+                if self.peek() != "]":
+                    self.fail("] expected")
+                self.i += 1
+                cur = root
+                for p in parts:
+                    cur = cur.setdefault(p, {})
+                    cur = cur[-1] if isinstance(cur, list) else cur
+            else:
+                self.put(cur, self.key())
+            self.eol()
 
 
 def toml_loads(text):
@@ -276,31 +458,7 @@ def toml_loads(text):
         import tomllib
         return tomllib.loads(text)
     except ImportError:
-        pass
-    root, cur = {}, None
-    cur = root
-    lines = [_strip_comment(l) for l in text.splitlines()]
-    k = 0
-    while k < len(lines):
-        line = lines[k].strip()
-        k += 1
-        if not line:
-            continue
-        if line.startswith("[["):
-            name = line.strip("[] ")
-            cur = {}
-            root.setdefault(name, []).append(cur)
-        elif line.startswith("["):
-            name = line.strip("[] ")
-            cur = root.setdefault(name, {})
-        else:
-            key, _, rest = line.partition("=")
-            # an array or table may go on over lines / 배열이나 표는 여러 줄에 걸칠 수 있다
-            while rest.count("[") > rest.count("]") or rest.count("{") > rest.count("}"):
-                rest += "\n" + lines[k]
-                k += 1
-            cur[key.strip()], _ = _value(rest + "\n", 0)
-    return root
+        return _Toml(text).parse()
 
 
 def _toml_value(v):
@@ -311,22 +469,27 @@ def _toml_value(v):
     if isinstance(v, list):
         return "[" + ", ".join(_toml_value(x) for x in v) + "]"
     if isinstance(v, dict):
-        return "{ " + ", ".join(f"{k} = {_toml_value(x)}" for k, x in v.items()) + " }"
+        return "{ " + ", ".join(f"{_toml_key(k)} = {_toml_value(x)}" for k, x in v.items()) + " }"
     return json.dumps(str(v), ensure_ascii=False)
+
+
+def _toml_key(k):
+    """A key as written: bare when it can be, else quoted / 쓸 키: 되면 그대로, 아니면 따옴표로"""
+    return k if re.fullmatch(r"[A-Za-z0-9_-]+", k) else json.dumps(k, ensure_ascii=False)
 
 
 def toml_dumps(d):
     out = []
     for k, v in d.items():
         if not isinstance(v, dict) and not (isinstance(v, list) and v and isinstance(v[0], dict)):
-            out.append(f"{k} = {_toml_value(v)}")
+            out.append(f"{_toml_key(k)} = {_toml_value(v)}")
     for k, v in d.items():
         if isinstance(v, dict):
-            out += ["", f"[{k}]"] + [f"{a} = {_toml_value(b)}" for a, b in v.items()]
+            out += ["", f"[{_toml_key(k)}]"] + [f"{_toml_key(a)} = {_toml_value(b)}" for a, b in v.items()]
     for k, v in d.items():
         if isinstance(v, list) and v and isinstance(v[0], dict):
             for t in v:
-                out += ["", f"[[{k}]]"] + [f"{a} = {_toml_value(b)}" for a, b in t.items()]
+                out += ["", f"[[{_toml_key(k)}]]"] + [f"{_toml_key(a)} = {_toml_value(b)}" for a, b in t.items()]
     return "\n".join(out) + "\n"
 
 
@@ -367,11 +530,43 @@ def pages_mode(team):
 
 
 def sharer(roles):
-    """The role that publishes a page to share: share = true, else the designer, else the lead
-    공유할 페이지를 올리는 역할: share = true, 없으면 디자인, 없으면 리드"""
+    """The role that publishes a page to share: share = true, else the lead. Not found by name ("design") any more:
+    load writes down once the one a team had that way
+    공유할 페이지를 올리는 역할: share = true, 없으면 리드. 이제 이름 ("design") 으로 찾지 않는다: 그렇게 정해졌던
+    것은 load 가 한 번 적어 둔다"""
     return (next((r for r in roles if r.get("share")), None)
-            or next((r for r in roles if re.search(r"design|디자인", f"{r.get('id', '')} {r.get('name', '')}".lower())), None)
             or next((r for r in roles if r["lead"]), None) or (roles[0] if roles else None))
+
+
+def _settle_guesses(folder, team):
+    """Teams made before 0.1.106 had kinds (and the sharer) guessed from role names. Write them down once, as they
+    were, so nothing a team shows or runs with changes; from then on only what is written counts. Not in the
+    templates shipped with hivemux (they set them)
+    0.1.106 전에 만든 팀은 종류 (와 공유 역할) 를 역할 이름으로 짐작했다. 그대로 한 번 적어 둔다. 팀이 보이거나 도는
+    것이 바뀌지 않게. 그 뒤로는 적힌 것만 따른다. hivemux 에 딸린 템플릿은 빼는데, 거기는 적혀 있다"""
+    roles = [r for r in team.get("role") or [] if isinstance(r, dict)]
+    need = [r for r in roles if r.get("kind") not in KINDS]
+    old_share = (None if any(r.get("share") for r in roles) else
+                 next((r.get("id") for r in roles if re.search(r"design|디자인", f"{r.get('id', '')} {r.get('name', '')}".lower())), None))
+    if not need and not old_share or os.path.realpath(folder).startswith(os.path.realpath(BUILTIN) + os.sep):
+        return team
+    path = os.path.realpath(os.path.join(folder, "team.toml"))
+    try:
+        with locked(path):
+            with open(path, encoding="utf-8") as f:
+                raw = toml_loads(f.read())
+            for r in raw.get("role") or []:
+                if isinstance(r, dict) and r.get("kind") not in KINDS:
+                    r["kind"] = _old_kind(r)
+                if isinstance(r, dict) and old_share and r.get("id") == old_share:
+                    r["share"] = True
+            with open(path + ".tmp", "w", encoding="utf-8") as f:
+                f.write(toml_dumps(raw))
+            os.replace(path + ".tmp", path)
+        return raw
+    except (OSError, ValueError) as e:
+        print(f"hivemux-team: {folder}: {e}", file=sys.stderr)
+        return team
 
 
 def pages_rule(pane):
@@ -411,12 +606,19 @@ def load(folder):
     템플릿이나 프로젝트 .hivemux/ 의 team.toml. 역할마다 기본값을 채운다"""
     with open(os.path.join(folder, "team.toml"), encoding="utf-8") as f:
         team = toml_loads(f.read())
+    team = _settle_guesses(folder, team)
     # diet.at: thousands of tokens of context (every request reads them again) / 컨텍스트 천 토큰 단위 (매 요청이 다시 읽는다)
     # diet.notes: the notes' size in letters (a fresh start reads all of them) / 노트 글자 수 (새로 시작하면 다 읽는다)
     diet = {"at": 120, "how": "renew", "notes": NOTES_MAX, **(team.get("diet") or {})}
-    roles = []
+    roles, team["skipped"] = [], []
     for r in team.get("role") or []:
-        if not re.fullmatch(r"[a-z][a-z0-9_-]{0,23}", str(r.get("id", ""))):
+        # a role whose id cannot name a session and a file is left out, and said so (the team page shows it):
+        # it used to go missing without a word / 세션과 파일 이름이 될 수 없는 id 의 역할은 빼고 알린다 (팀 화면이
+        # 보여 준다): 전에는 아무 말 없이 사라졌다
+        if not isinstance(r, dict) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,23}", str(r.get("id", ""))):
+            team["skipped"].append(str(r.get("id", "")) if isinstance(r, dict) else "?")
+            print(f"hivemux-team: {folder}/team.toml: role id {team['skipped'][-1]!r} left out "
+                  "(a-z first, then a-z 0-9 _ -, at most 24)", file=sys.stderr)
             continue
         r = {"model": "sonnet", "effort": "medium", "prompt": f"roles/{r['id']}.md", "lead": False, "readonly": False,
              "worktree": False, "owns": "", **r}
@@ -436,6 +638,13 @@ def load(folder):
     team["role"] = roles
     team["diet"] = diet
     team["folder"] = folder
+    try:
+        changed = upgrade_roles(team)
+    except OSError as e:
+        print(f"hivemux-team: {folder}: {e}", file=sys.stderr)
+        changed = []
+    if changed:
+        restart_changed(folder, changed)
     return team
 
 
@@ -551,6 +760,110 @@ def team_dir(folder):
     return os.path.join(folder, ".hivemux")
 
 
+# ── role files follow their template (hivemux 3-way) / 역할 파일이 템플릿을 따라간다 (3-way) ─────────────────
+# A role file is the user's: they edit it. When a hivemux update changes the template's wording, the project's
+# copy takes the new lines only where the user left the old ones as they were. `use` keeps the template as it
+# was copied in roles/.base/; on load the change from .base to the template now is merged into the project's
+# file, and where the user changed the same lines theirs stay. A project made before .base takes as its base
+# the past version of the template (share/teams/<id>/history.json) closest to its file.
+# 역할 파일은 사용자 것이다 (직접 고친다). hivemux 업데이트로 템플릿 문장이 바뀌면, 사용자가 손대지 않은 줄만
+# 새 문장이 된다. use 가 복사한 그대로의 템플릿을 roles/.base/ 에 두고, load 때 .base → 지금 템플릿의 변화를
+# 프로젝트 파일에 합친다. 사용자가 같은 줄을 고쳤으면 사용자 것이 남는다. .base 가 생기기 전 프로젝트는
+# 템플릿의 지난 판 (share/teams/<id>/history.json) 가운데 그 파일과 가장 비슷한 것을 기준으로 삼는다.
+def merge3(base, ours, theirs):
+    """Lines: theirs' changes from base, put into ours; where both changed the same lines, ours stays
+    줄 목록: base → theirs 의 변화를 ours 에 넣는다. 둘 다 같은 줄을 바꿨으면 ours 가 남는다"""
+    import difflib
+
+    def matches(a, b):
+        m = {}
+        for i, j, n in difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks():
+            for k in range(n):
+                m[i + k] = j + k
+        return m
+    mo, mt = matches(base, ours), matches(base, theirs)
+    out, i, j, k = [], 0, 0, 0
+    for b in [x for x in range(len(base)) if x in mo and x in mt] + [len(base)]:
+        jo, kt = (mo[b], mt[b]) if b < len(base) else (len(ours), len(theirs))
+        if jo < j or kt < k:
+            continue
+        o, t, s = ours[j:jo], theirs[k:kt], base[i:b]
+        out += t if o == s else o
+        if b < len(base):
+            out.append(ours[jo])
+        i, j, k = b + 1, jo + 1, kt + 1
+    return out
+
+
+def template_of(team):
+    """The folder of the template a project's team was made from, or None / 프로젝트 팀이 나온 템플릿 폴더, 없으면 None"""
+    tid = str(team.get("id") or "")
+    for base in (BUILTIN, MINE):
+        d = os.path.join(base, tid)
+        if tid and os.path.isfile(os.path.join(d, "team.toml")):
+            return d
+    return None
+
+
+def _put(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(path + ".tmp", path)
+
+
+def upgrade_roles(team):
+    """Bring the project's role files up to its template's wording (see above); the roles whose file changed
+    프로젝트 역할 파일을 템플릿 문장으로 올린다 (위 설명). 파일이 바뀐 역할들"""
+    folder, src = team["folder"], template_of(team)
+    if not src or os.path.basename(folder) != ".hivemux":
+        return []
+    history = None
+    changed = []
+    for r in team["role"]:
+        if r["prompt"] != f"roles/{r['id']}.md":
+            continue
+        for name in (f"{r['id']}.md", f"{r['id']}.en.md"):
+            new = _read(os.path.join(src, "roles", name))
+            mine_path, base_path = os.path.join(folder, "roles", name), os.path.join(folder, "roles", ".base", name)
+            if not new or not os.path.isfile(mine_path):
+                continue
+            mine, base = _read(mine_path), _read(base_path) if os.path.isfile(base_path) else None
+            if base == new:
+                continue
+            if base is None:
+                if history is None:
+                    try:
+                        with open(os.path.join(src, "history.json"), encoding="utf-8") as f:
+                            history = json.load(f)
+                    except (OSError, ValueError):
+                        history = {}
+                import difflib
+                past = [*(history.get(f"roles/{name}") or []), new]
+                ratio = lambda v: difflib.SequenceMatcher(None, v.splitlines(), mine.splitlines(), autojunk=False).ratio()
+                base = max(past, key=ratio)
+                if ratio(base) < 0.5:       # not the template's file any more: leave it / 더는 템플릿 파일이 아니다: 둔다
+                    continue
+            merged = "".join(merge3(base.splitlines(True), mine.splitlines(True), new.splitlines(True)))
+            if merged != mine:
+                _put(mine_path, merged)
+                changed.append(r["id"])
+            _put(base_path, new)
+    return list(dict.fromkeys(changed))
+
+
+def restart_changed(folder, rids):
+    """Running roles whose file changed restart when free, so they work by the new one (bin/hivemux-claude-update)
+    파일이 바뀐 도는 역할은 한가할 때 다시 시작해 새 지시를 따른다 (bin/hivemux-claude-update)"""
+    out = tmux("list-panes", "-a", "-F", "#{pane_id}\t#{@hivemux-teamdir}\t#{@hivemux-role}")
+    hit = [p for p, d, r in (l.split("\t") for l in out.splitlines() if l.count("\t") == 2) if d == folder and r in rids]
+    for p in hit:
+        tmux("set", "-p", "-t", p, "@claude_restart_pending", "1")
+    if hit:
+        subprocess.Popen([os.path.join(HERE, "hivemux-claude-update"), "watch"], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
 def role_text(team, role):
     """The role's own prompt file, in English when there is one and the screen is English
     역할 지시문 파일. 화면이 영어이고 영어 파일이 있으면 그것"""
@@ -629,7 +942,10 @@ def build_prompt(session, folder, team, role):
                      "write it in your notes (the lead and the user read it there). Tell the lead in one line only when it must hand you the next piece; when the next piece is known, go on.")
     lines.append("Do not change files another role owns.")
     lines.append(f"Questions for the user go to {os.path.join(team_dir(folder), 'questions.md')} under a heading '## {label(role)} · <time> (waiting for an answer)', numbered, word for word; in your answer write only one line, 'Wrote n questions' (the user reads and answers them on the team page's Board tab). "
-                 "When the answer comes, write it under the question and change the heading's (waiting for an answer) to (answered), so a cleared conversation never loses a question.")
+                 "When the answer comes, write it under the question and change the heading's (waiting for an answer) to (answered), so a cleared conversation never loses a question. "
+                 "hivemux closes a question only when the user answers it on the team page; when the user writes in your window, only you know whether it answers one: "
+                 "if it does, write it down as above; if not (a new question, a remark), leave the question open. "
+                 "When you mention waiting questions to the user, say they are on the team page's Board tab (with the heading); never point them to a file.")
     if role["readonly"]:
         lines.append(f"You are a read-only role: do not change the project's files; hand what needs fixing to the role that owns it. "
                      f"You may write only your notes, the questions file and, for reports and check scripts, {work_dir(folder, role)}/ (and what you own).")
@@ -771,6 +1087,7 @@ def panes(session):
             # a turn over with only background shells left (no subagents) is "shell", not working (the sidebar's look_of)
             # 턴이 끝나고 배경 셸만 남았으면 (서브에이전트 없음) 일하는 중이 아니라 "shell" (사이드바의 look_of)
             agents, shells = ([int(x) for x in d.pop("bg").split() if x.isdigit()] + [0, 0])[:2]
+            d["agents"], d["shells"] = agents, shells       # background work, for the diet button / 배경 일, 다이어트 단추용
             if d["state"] == "run" and not agents and shells > 0:
                 d["state"] = "shell"
             out.append(d)
@@ -819,7 +1136,7 @@ def up(session, only=None):
             continue
         cwd = ensure_worktree(folder, role) if role["worktree"] else folder
         if p is None:
-            pane = tmux("new-window", "-d", "-t", f"={session}:", "-c", cwd, "-n", label(role), "-P", "-F", "#{pane_id}").strip()
+            pane = tmux("new-window", "-d", "-t", f"={session}:", "-c", cwd, "-n", label(role).replace("#", "##"), "-P", "-F", "#{pane_id}").strip()   # tmux reads it as a format / tmux 가 형식으로 읽는다
             if not pane:
                 print(f"  {label(role)}: " + tr("창을 열지 못했습니다", "could not open a window"))
                 continue
@@ -889,8 +1206,8 @@ def status(session):
     return {"project": session, "folder": folder, **common,
             "team": {"id": team.get("id", ""), "mode": team_mode(team), "notify": team.get("notify", "lead"), "pages": team["pages"], "name": label(team), "description": label(team, "description"),
                      "flow": team.get("flow") or [r["id"] for r in team["role"]], "diet": team["diet"], "roles": roles,
-                     "handoffs": handoffs(folder, team),
-                     "questions": open_questions(folder), "board": board_of(folder), "watches": watch_brief(folder),
+                     "handoffs": handoffs(folder, team), "skipped": team["skipped"],
+                     "questions": open_questions(folder, team), "board": board_of(folder), "watches": watch_brief(folder),
                      "starters": (lang() == "en" and team.get("starters_en")) or team.get("starters") or []}}
 
 
@@ -981,22 +1298,33 @@ def record(pane, sid):
 
 def use(name, session, force):
     session, folder = project(session)
-    if name == "empty":
-        if os.path.isfile(os.path.join(team_dir(folder), "team.toml")) and not force:
-            die(tr(f"{session} 에는 이미 팀이 있습니다 (바꾸려면 --force)", f"{session} already has a team (--force replaces it)"))
-        use_empty(session)
-        return
-    src = next((t["path"] for t in templates() if t["id"] == name), None)
-    if not src:
+    src = None if name == "empty" else next((t["path"] for t in templates() if t["id"] == name), None)
+    if name != "empty" and not src:
         die(tr(f"템플릿이 없습니다: {name} (hivemux team templates)", f"No such template: {name} (hivemux team templates)"))
     dst = team_dir(folder)
-    if os.path.isfile(os.path.join(dst, "team.toml")) and not force:
-        die(tr(f"{session} 에는 이미 팀이 있습니다 (바꾸려면 --force)", f"{session} already has a team (--force replaces it)"))
+    if os.path.isfile(os.path.join(dst, "team.toml")):
+        if not force:
+            die(tr(f"{session} 에는 이미 팀이 있습니다 (바꾸려면 --force)", f"{session} already has a team (--force replaces it)"))
+        # replacing a team that is working would close its Claudes: that is the user's call (down or disband first)
+        # 일하는 팀을 바꾸면 그 Claude 들을 닫게 된다: 사용자가 정할 일이다 (먼저 멈추거나 해체)
+        if any(p["role"] and not SHELLS.match(p["cmd"]) and not offwork(p["pane"]) for p in panes(session)):
+            die(tr("팀의 역할 Claude 가 돌고 있습니다. 팀을 멈추거나(퇴근) 해체한 뒤 바꾸십시오",
+                   "The team's role Claudes are running. Stop (clock out) or disband the team, then replace it"))
+        # the old team goes the way of disband: its role -> conversation list put away, so a new role with the
+        # same id does not resume the old team's conversation
+        # 옛 팀은 해체와 같이 간다: 역할 -> 대화 목록을 치운다. 같은 id 의 새 역할이 옛 팀의 대화를 재개하지 않게
+        disband(session)
+    if name == "empty":
+        use_empty(session)
+        return
     os.makedirs(dst, exist_ok=True)
     shutil.copy(os.path.join(src, "team.toml"), os.path.join(dst, "team.toml"))
     if os.path.isdir(os.path.join(dst, "roles")):
         shutil.rmtree(os.path.join(dst, "roles"))
-    shutil.copytree(os.path.join(src, "roles"), os.path.join(dst, "roles"))
+    shutil.copytree(os.path.join(src, "roles"), os.path.join(dst, "roles"), ignore=shutil.ignore_patterns(".base"))
+    # the template as copied, so a later template's wording reaches the lines left as they were (upgrade_roles)
+    # 복사한 그대로의 템플릿. 나중 템플릿의 문장이 손대지 않은 줄에 들어가게 (upgrade_roles)
+    shutil.copytree(os.path.join(src, "roles"), os.path.join(dst, "roles", ".base"), ignore=shutil.ignore_patterns(".base"))
     os.makedirs(os.path.join(dst, "notes"), exist_ok=True)
     exclude(folder)
     tmux("set", "-t", f"={session}:", "@hivemux-folder", folder)
@@ -1018,7 +1346,7 @@ def save(name, session):
     team["id"] = name
     with open(os.path.join(dst, "team.toml"), "w", encoding="utf-8") as f:
         f.write(toml_dumps(team))
-    shutil.copytree(os.path.join(src, "roles"), os.path.join(dst, "roles"))
+    shutil.copytree(os.path.join(src, "roles"), os.path.join(dst, "roles"), ignore=shutil.ignore_patterns(".base"))
     print(tr(f"내 템플릿으로 저장했습니다: {dst}", f"Saved as your template: {dst}"))
 
 
@@ -1028,6 +1356,23 @@ def save(name, session):
 def _raw(folder):
     with open(os.path.join(team_dir(folder), "team.toml"), encoding="utf-8") as f:
         return toml_loads(f.read())
+
+
+def team_edit(folder):
+    """Change team.toml as data under a lock: `with team_edit(folder) as raw:` reads it, and writes it back when the
+    block ends without an error. The team page and the sidebar edit it at the same time, and a read-change-write
+    without one lost the other's change
+    잠금 안에서 team.toml 을 데이터로 고친다: `with team_edit(folder) as raw:` 가 읽고, 블록이 오류 없이 끝나면 다시
+    쓴다. 팀 화면과 사이드바가 동시에 고치는데, 잠금 없는 읽고-고치고-쓰기는 다른 쪽의 변경을 잃었다"""
+    import contextlib
+
+    @contextlib.contextmanager
+    def edit():
+        with locked(os.path.realpath(os.path.join(team_dir(folder), "team.toml"))):
+            raw = _raw(folder)
+            yield raw
+            _write(folder, raw)
+    return edit()
 
 
 def _write(folder, raw):
@@ -1058,61 +1403,60 @@ def set_mode(session, mode):
 def set_role(session, rid, fields, prompt=None):
     """Change a role's fields and, when given, its prompt file / 역할의 칸과 (주어지면) 지시문 파일을 바꾼다"""
     session, folder = project(session)
-    raw = _raw(folder)
-    roles = raw.get("role") or []
-    r = next((x for x in roles if x.get("id") == rid), None)
-    if r is None:
-        raise KeyError(rid)
-    en = lang() == "en"
-    for k, v in (fields or {}).items():
-        if k == "name" and str(v).strip():
-            r["name_en" if en and "name_en" in r else "name"] = str(v).strip()[:40]
-        elif k == "model" and v in MODELS:
-            r[k] = v
-        elif k == "effort" and v in EFFORTS:
-            r[k] = v
-        elif k == "level" and v in LEVELS:
-            for f, x in PRESETS[kind_of({**r, **({"kind": fields["kind"]} if fields.get("kind") in KINDS else {})})][v].items():
-                if x:
-                    r[f] = x
-                else:
-                    r.pop(f, None)
-        elif k == "kind" and v in ("", *KINDS):
-            lv = level_of(r)          # a role on a level keeps it, now for its new kind / 수준에 있던 역할은 새 종류로 그 수준을 지킨다
-            if v:
+    with team_edit(folder) as raw:
+        roles = raw.get("role") or []
+        r = next((x for x in roles if x.get("id") == rid), None)
+        if r is None:
+            raise KeyError(rid)
+        en = lang() == "en"
+        for k, v in (fields or {}).items():
+            if k == "name" and str(v).strip():
+                r["name_en" if en and "name_en" in r else "name"] = str(v).strip()[:40]
+            elif k == "model" and v in MODELS:
                 r[k] = v
-            else:
-                r.pop(k, None)
-            if lv and "level" not in fields:
-                for f, x in PRESETS[kind_of(r)][lv].items():
+            elif k == "effort" and v in EFFORTS:
+                r[k] = v
+            elif k == "level" and v in LEVELS:
+                for f, x in PRESETS[kind_of({**r, **({"kind": fields["kind"]} if fields.get("kind") in KINDS else {})})][v].items():
                     if x:
                         r[f] = x
                     else:
                         r.pop(f, None)
-        elif k == "advisor" and v in ("", *MODELS) or k == "subagents" and v in ("", *MODELS):
-            if v:
-                r[k] = v
-            else:
-                r.pop(k, None)
-        elif k in ("lead", "readonly", "worktree"):
-            if v:
-                r[k] = True
-            else:
-                r.pop(k, None)
-        elif k == "owns":
-            r[k] = str(v).strip()[:200]
-        elif k == "diet" and isinstance(v, dict):
-            d = dict(r.get("diet") or {})
-            if v.get("how") in ("renew", "compact", "off"):
-                d["how"] = v["how"]
-            if isinstance(v.get("at"), int) and 40 <= v["at"] <= 800:
-                d["at"] = v["at"]
-            r["diet"] = d
-    if (fields or {}).get("lead"):          # one lead / 리드는 하나
-        for x in roles:
-            if x is not r:
-                x.pop("lead", None)
-    _write(folder, raw)
+            elif k == "kind" and v in ("", *KINDS):
+                lv = level_of(r)          # a role on a level keeps it, now for its new kind / 수준에 있던 역할은 새 종류로 그 수준을 지킨다
+                if v:
+                    r[k] = v
+                else:
+                    r.pop(k, None)
+                if lv and "level" not in fields:
+                    for f, x in PRESETS[kind_of(r)][lv].items():
+                        if x:
+                            r[f] = x
+                        else:
+                            r.pop(f, None)
+            elif k == "advisor" and v in ("", *MODELS) or k == "subagents" and v in ("", *MODELS):
+                if v:
+                    r[k] = v
+                else:
+                    r.pop(k, None)
+            elif k in ("lead", "readonly", "worktree"):
+                if v:
+                    r[k] = True
+                else:
+                    r.pop(k, None)
+            elif k == "owns":
+                r[k] = str(v).strip()[:200]
+            elif k == "diet" and isinstance(v, dict):
+                d = dict(r.get("diet") or {})
+                if v.get("how") in ("renew", "compact", "off"):
+                    d["how"] = v["how"]
+                if isinstance(v.get("at"), int) and 40 <= v["at"] <= 800:
+                    d["at"] = v["at"]
+                r["diet"] = d
+        if (fields or {}).get("lead"):          # one lead / 리드는 하나
+            for x in roles:
+                if x is not r:
+                    x.pop("lead", None)
     if prompt is not None:
         path = prompt_path(folder, {**r, "prompt": r.get("prompt") or f"roles/{rid}.md"})
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -1128,27 +1472,26 @@ def add_role(session, name, rid=None, fields=None, prompt=None):
     """A new role with a starter prompt; its id comes from the name when that is ASCII, else role<n>
     새 역할과 기본 지시문. id 는 이름이 영문이면 이름에서, 아니면 role<n>"""
     session, folder = project(session)
-    raw = _raw(folder)
-    roles = raw.setdefault("role", [])
-    ids = {x.get("id") for x in roles}
-    # one chosen on the team page (its session is <project>-<id>): taken as is, or refused with the reason
-    # 팀 화면에서 정한 것 (세션은 <프로젝트>-<id>): 그대로 쓰거나, 이유와 함께 거절한다
-    if rid and not re.fullmatch(r"[a-z][a-z0-9_-]{0,23}", rid):
-        die(tr(f"세션 이름 '{session}-{rid}' 은 쓸 수 없습니다. 영문 소문자로 시작하고 영문 소문자, 숫자, -, _ 만 24자까지 쓰십시오",
-               f"The session name '{session}-{rid}' cannot be used. Start with a lowercase letter and use lowercase letters, digits, - and _, up to 24."))
-    if rid and rid in ids:
-        die(tr(f"세션 이름 '{session}-{rid}' 은 이미 다른 역할이 씁니다", f"The session name '{session}-{rid}' is taken by another role."))
-    slug = rid or re.sub(r"[^a-z0-9]+", "-", str(name).lower()).strip("-")[:20]
-    if not re.fullmatch(r"[a-z][a-z0-9_-]{0,23}", slug or "") or slug in ids:
-        n = 1
-        while f"role{n}" in ids:
-            n += 1
-        slug = f"role{n}"
-    r = {"id": slug, "name": str(name).strip()[:40] or slug, "model": "sonnet", "effort": "medium", "prompt": f"roles/{slug}.md"}
-    roles.append(r)
-    if isinstance(raw.get("flow"), list):
-        raw["flow"].append(slug)
-    _write(folder, raw)
+    with team_edit(folder) as raw:
+        roles = raw.setdefault("role", [])
+        ids = {x.get("id") for x in roles}
+        # one chosen on the team page (its session is <project>-<id>): taken as is, or refused with the reason
+        # 팀 화면에서 정한 것 (세션은 <프로젝트>-<id>): 그대로 쓰거나, 이유와 함께 거절한다
+        if rid and not re.fullmatch(r"[a-z][a-z0-9_-]{0,23}", rid):
+            die(tr(f"세션 이름 '{session}-{rid}' 은 쓸 수 없습니다. 영문 소문자로 시작하고 영문 소문자, 숫자, -, _ 만 24자까지 쓰십시오",
+                   f"The session name '{session}-{rid}' cannot be used. Start with a lowercase letter and use lowercase letters, digits, - and _, up to 24."))
+        if rid and rid in ids:
+            die(tr(f"세션 이름 '{session}-{rid}' 은 이미 다른 역할이 씁니다", f"The session name '{session}-{rid}' is taken by another role."))
+        slug = rid or re.sub(r"[^a-z0-9]+", "-", str(name).lower()).strip("-")[:20]
+        if not re.fullmatch(r"[a-z][a-z0-9_-]{0,23}", slug or "") or slug in ids:
+            n = 1
+            while f"role{n}" in ids:
+                n += 1
+            slug = f"role{n}"
+        r = {"id": slug, "name": str(name).strip()[:40] or slug, "model": "sonnet", "effort": "medium", "prompt": f"roles/{slug}.md"}
+        roles.append(r)
+        if isinstance(raw.get("flow"), list):
+            raw["flow"].append(slug)
     path = os.path.join(team_dir(folder), "roles", slug + ".md")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
@@ -1161,14 +1504,13 @@ def add_role(session, name, rid=None, fields=None, prompt=None):
 def delete_role(session, rid):
     """Take a role out of the team (its notes stay) / 역할을 팀에서 뺀다 (노트는 남는다)"""
     session, folder = project(session)
-    raw = _raw(folder)
-    raw["role"] = [x for x in raw.get("role") or [] if x.get("id") != rid]
-    if isinstance(raw.get("flow"), list):
-        raw["flow"] = [x for x in raw["flow"] if x != rid]
-    _write(folder, raw)
-    for suffix in (".md", ".en.md"):
+    with team_edit(folder) as raw:
+        raw["role"] = [x for x in raw.get("role") or [] if x.get("id") != rid]
+        if isinstance(raw.get("flow"), list):
+            raw["flow"] = [x for x in raw["flow"] if x != rid]
+    for name in (rid + ".md", rid + ".en.md", f".base/{rid}.md", f".base/{rid}.en.md"):
         try:
-            os.remove(os.path.join(team_dir(folder), "roles", rid + suffix))
+            os.remove(os.path.join(team_dir(folder), "roles", name))
         except OSError:
             pass
 
@@ -1178,9 +1520,8 @@ def set_notify(session, value):
     if value not in ("lead", "all"):
         raise KeyError(value)
     session, folder = project(session)
-    raw = _raw(folder)
-    raw["notify"] = value
-    _write(folder, raw)
+    with team_edit(folder) as raw:
+        raw["notify"] = value
     remark(session)
 
 
@@ -1192,12 +1533,21 @@ def set_pages(session, value):
     if value not in (*PAGES, "default"):
         raise KeyError(value)
     session, folder = project(session)
-    raw = _raw(folder)
-    if value == "default":
-        raw.pop("pages", None)
-    else:
-        raw["pages"] = value
-    _write(folder, raw)
+    with team_edit(folder) as raw:
+        if value == "default":
+            raw.pop("pages", None)
+        else:
+            raw["pages"] = value
+
+
+# what a role's pane carries for the team; all taken off when the team is disbanded. Some stayed (the quiet mark,
+# hivemux's typed prompts, a diet's state), and a later Claude in that pane was held or read as hivemux's
+# 역할 칸에 팀이 얹는 것. 팀을 해체하면 모두 뗀다. 일부가 남아 (조용함 표시, hivemux 가 친 프롬프트, 다이어트 상태)
+# 나중에 그 칸의 Claude 가 붙잡히거나 hivemux 의 것으로 읽혔다
+ROLE_PANE_OPTS = ("@hivemux-role", "@hivemux-role-at", "@hivemux-teamdir", "@hivemux-rolename", "@hivemux-team",
+                  "@hivemux-roleorder", "@hivemux-questions", "@hivemux-asked", "@hivemux-quiet", "@hivemux-typed",
+                  "@hivemux-diet", "@hivemux-diet-before", "@hivemux-diet-nudge", "@hivemux-diet-trim",
+                  "@hivemux-diet-watch", "@hivemux-diet-wrap")
 
 
 def disband(session):
@@ -1221,8 +1571,12 @@ def disband(session):
     # the last window of a project stays with its shell: no longer a role / 프로젝트의 마지막 창은 셸과 남는다: 이제 역할이 아니다
     for p in panes(session):
         if p["role"]:
-            for o in ("@hivemux-role", "@hivemux-teamdir", "@hivemux-rolename", "@hivemux-team", "@hivemux-roleorder", "@hivemux-diet"):
+            for o in ROLE_PANE_OPTS:
                 tmux("set", "-pu", "-t", p["pane"], o)
+    # the project's last handoff and kickoff lines (the office shows them) go with the team
+    # 프로젝트의 마지막 전달과 시작 줄 (사무실이 보인다) 도 팀과 함께 뗀다
+    for o in ("@hivemux-handoff", "@hivemux-kickoff"):
+        tmux("set", "-u", "-t", f"={session}:", o)
     # what made it a team, and the role -> conversation list, so a new team does not resume these
     # 팀을 이루던 것과 역할 -> 대화 목록. 새 팀이 이 대화를 재개하지 않게
     away = os.path.join(path, "disbanded", time.strftime("%Y%m%d-%H%M%S"))
@@ -1240,10 +1594,9 @@ def rename_team(session, name):
     if not name:
         die(tr("이름을 적어 주세요", "Write a name"))
     session, folder = project(session)
-    raw = _raw(folder)
-    raw["name"] = name
-    raw.pop("name_en", None)
-    _write(folder, raw)
+    with team_edit(folder) as raw:
+        raw["name"] = name
+        raw.pop("name_en", None)
     remark(session)
     print(tr(f"팀 이름을 바꿨습니다: {name}", f"Renamed the team: {name}"))
 
@@ -1251,11 +1604,10 @@ def rename_team(session, name):
 def set_order(session, ids):
     """The flow: the order the roles hand work on / 흐름: 역할이 일을 넘기는 순서"""
     session, folder = project(session)
-    raw = _raw(folder)
-    have = [x.get("id") for x in raw.get("role") or []]
-    raw["flow"] = [i for i in ids if i in have] + [i for i in have if i not in ids]
-    raw["role"] = sorted(raw.get("role") or [], key=lambda x: raw["flow"].index(x.get("id")))
-    _write(folder, raw)
+    with team_edit(folder) as raw:
+        have = [x.get("id") for x in raw.get("role") or []]
+        raw["flow"] = [i for i in ids if i in have] + [i for i in have if i not in ids]
+        raw["role"] = sorted(raw.get("role") or [], key=lambda x: raw["flow"].index(x.get("id")))
 
 
 def move_role(session, src, to):
@@ -1320,17 +1672,16 @@ def apply_plan(session, plan):
         else:
             add_role(session, r.get("name") or r.get("id"), r.get("id"), fields, r.get("prompt"))
     at, starters = plan.get("diet_at"), plan.get("starters")
-    raw = _raw(folder)
-    if isinstance(at, int) and 40 <= at <= 800:
-        raw["diet"] = {**(raw.get("diet") or {}), "at": at}
-    for k in ("name", "description"):       # the team it made may not be the template's / 만든 팀이 템플릿과 다를 수 있다
-        if isinstance(plan.get(k), str) and plan[k].strip():
-            raw[k] = plan[k].strip()[:80]
-            raw.pop(k + "_en", None)
-    if isinstance(starters, list):          # goals that fit the team it made / 만든 팀에 맞는 목표 예시
-        raw["starters"] = [str(x)[:200] for x in starters][:5]
-        raw.pop("starters_en", None)
-    _write(folder, raw)
+    with team_edit(folder) as raw:
+        if isinstance(at, int) and 40 <= at <= 800:
+            raw["diet"] = {**(raw.get("diet") or {}), "at": at}
+        for k in ("name", "description"):       # the team it made may not be the template's / 만든 팀이 템플릿과 다를 수 있다
+            if isinstance(plan.get(k), str) and plan[k].strip():
+                raw[k] = plan[k].strip()[:80]
+                raw.pop(k + "_en", None)
+        if isinstance(starters, list):          # goals that fit the team it made / 만든 팀에 맞는 목표 예시
+            raw["starters"] = [str(x)[:200] for x in starters][:5]
+            raw.pop("starters_en", None)
 
 
 # ── the team assistant: making the team with Claude / 팀 도우미: Claude 와 함께 팀을 짠다 ───────────────────────────
@@ -1687,45 +2038,6 @@ def ctx_tokens(transcript, first=False):
     return 0
 
 
-def prompt_free(pane):
-    """Claude's prompt is empty (or shows its placeholder): typing there clobbers nothing
-    Claude 입력창이 비었다 (또는 안내 문구만): 거기 쳐도 덮어쓰는 것이 없다"""
-    # dim text there is Claude's suggestion of what to say next, not a draft: it goes away as you type
-    # 거기 흐린 글은 다음에 할 말을 Claude 가 추천한 것이지 쓰다 만 글이 아니다: 치기 시작하면 사라진다
-    lines = [l for l in tmux("capture-pane", "-e", "-p", "-t", pane).splitlines() if l.strip()]
-    for line in reversed(lines[-12:]):
-        t = re.sub(r"\x1b\[[0-9;]*m", "", line).strip()
-        if t.startswith("❯"):
-            rest = re.sub(r"\x1b\[2m.*?(\x1b\[(0|22)?m|$)", "", line.split("❯", 1)[1])
-            rest = re.sub(r"\x1b\[[0-9;]*m", "", rest).replace("\xa0", " ").strip()
-            return not rest or rest.startswith('Try "')
-    return False
-
-
-def type_in(pane, text):
-    """Have the pane's Claude take text as typed: through hivemux's mod when it has it (bin/hivemux-mod), so what
-    the person is typing stays; else typed into the pane. A prompt with @file mentions is always typed (the mod's
-    prompt does not attach them; hivemux sends those right after a /clear, into an empty box)
-    Claude 가 text 를 입력받게 한다: hivemux mod 가 있으면 그것으로 (bin/hivemux-mod), 사람이 쓰던 글은 그대로다.
-    없으면 칸에 쳐 넣는다. @파일 언급이 있는 프롬프트는 늘 쳐 넣는다 (mod 의 프롬프트는 붙이지 않는다. hivemux 는
-    그것을 /clear 직후 빈 입력창에 보낸다)"""
-    if "@/" not in text and subprocess.run([os.path.join(HERE, "hivemux-mod"), "send", pane, text],
-                                           stdin=subprocess.DEVNULL, capture_output=True).returncode == 0:
-        return
-    tmux("send-keys", "-t", pane, "-l", text)
-    # Claude Code takes a long burst as a paste: an Enter right behind it went in as a new line, and the fresh start
-    # after a diet stayed in the prompt unsent. Enter after a pause; still there, once more
-    # Claude Code 는 한꺼번에 들어온 긴 글을 붙여넣기로 받는다: 바로 뒤의 Enter 가 줄바꿈으로 들어가, 다이어트 뒤 새로
-    # 시작하는 글이 보내지지 않고 입력창에 남았다. 잠깐 쉬고 Enter, 그래도 남았으면 한 번 더
-    time.sleep(min(2.0, 0.4 + len(text) / 1500))
-    tmux("send-keys", "-t", pane, "Enter")
-    for _ in range(8):
-        time.sleep(0.5)
-        if prompt_free(pane):
-            return
-    tmux("send-keys", "-t", pane, "Enter")
-
-
 BOARD_MAX = 4000
 
 
@@ -1845,8 +2157,11 @@ def fresh_ask(files, again=False):
     at = " ".join(f'@"{f}"' if " " in f else "@" + f for f in files)
     return (f"(hivemux: fresh start after a diet) {at} are attached to this message (read them only if they are not). "
             "Do not write out again, nor sum up, what was done before the diet, the last answer, open questions or lists of things to do. "
-            + (f"Tell the user only, in one line, that the answer before the diet and the open questions are in {files[0]}. " if again else
-               f"If questions to the user are still unanswered, tell them only, in one line, that they are in {files[0]}. ")
+            # the user reads open questions on the team page's Board tab, not in hivemux's own files
+            # 사용자는 열린 질문을 팀 화면 상황판 탭에서 본다. hivemux 내부 파일이 아니다
+            + (f"Tell the user only, in one line, that the answer before the diet is in {files[0]}"
+               + " and that questions waiting for them are on the team page's Board tab. " if again else
+               "If questions to the user are still unanswered, tell them only, in one line, that they are waiting on the team page's Board tab. ")
             + "Carry on with your work (start again any background work the notes say the diet stopped). Do not catch up on everything first: "
               "no looking through the board, specs, reports or other roles' windows; find and read only the lines the next step needs. If nothing is left, wait.")
 
@@ -1863,7 +2178,7 @@ def start_note(session, folder, team, role):
     last = _read(last_path(folder, role["id"])).strip()
     if last:
         out += ["", tr("## 다이어트 직전 답", "## The answer before the diet"), last]
-    qs, left = [q for q in open_questions(folder) if label(role) in q["head"]], START_QUESTIONS
+    qs, left = [q for q in open_questions(folder, team) if q["role"] == role["id"]], START_QUESTIONS
     if qs:
         out += ["", tr("## 사용자의 답을 기다리는 질문", "## Questions waiting for the user")]
     for k, q in enumerate(qs):
@@ -1981,7 +2296,7 @@ def wrap_ask(n, again=False):
               "Once no background work is left, the request to update the notes comes.")
 
 
-def wrap_up(pane, folder, role, n, st, transcript):
+def wrap_up(pane, folder, role, n, st, asked):
     """A turn ended with background work still running and a diet due: ask the role to wrap it up (@hivemux-diet:
     wrap; @hivemux-diet-wrap "<when> <times>"), once more after WRAP_AGAIN, then no more (a server it keeps would
     have it asked forever). Its next turn that ends at rest goes on to the diet. Held like a diet while the user
@@ -1990,7 +2305,7 @@ def wrap_up(pane, folder, role, n, st, transcript):
     WRAP_AGAIN 뒤에 한 번 더, 그 뒤로는 말하지 않는다 (켜 둔 서버가 있으면 끝없이 듣게 된다). 다음에 쉬며 끝나는 턴이
     다이어트로 간다. 사용자가 그 창을 읽거나 질문이 열려 있으면 다이어트처럼 미룬다 (기준 1.5배 전까지)"""
     if n < diet_line(folder, role) * 1.5 and (tmux("show", "-pqv", "-t", pane, "@hivemux-asked").strip()
-                                              or watched(pane) or asks_user(last_answer(transcript))):
+                                              or watched(pane) or asked):
         return
     was = (tmux("show", "-pqv", "-t", pane, "@hivemux-diet-wrap").split() + ["", ""])[:2]
     at, times = (int(x) if x.isdigit() else 0 for x in was)
@@ -2017,15 +2332,17 @@ def on_stop(pane, transcript):
     if not found:
         return
     session, folder, team, role = found
+    # every turn, so the mark follows what is open (new_questions) / 턴마다: 표시가 열린 것을 따라간다 (new_questions)
+    asked = new_questions(pane, folder, team, role)
     st = tmux("show", "-pqv", "-t", pane, "@hivemux-diet").strip()
-    time.sleep(1.5)                     # the prompt comes back after the turn / 응답이 끝나고 입력창이 돌아온다
+    wait_free(pane, 4)                  # the prompt comes back after the turn / 응답이 끝나고 입력창이 돌아온다
     state = tmux("show", "-pqv", "-t", pane, "@claude_state").strip()
     if state not in ("done", "idle"):
         # background work goes on: past its line it is asked to wrap that up first (wrap_up)
         # 배경 일이 이어진다: 기준을 넘었으면 먼저 그 일을 마무리하라고 한다 (wrap_up)
         if (state == "run" and st in ("", "pending", "wrap") and role["diet"]["how"] != "off"
                 and tmux("show", "-pqv", "-t", pane, "@claude_bg").strip() and (st or n >= diet_line(folder, role))):
-            wrap_up(pane, folder, role, n, st, transcript)
+            wrap_up(pane, folder, role, n, st, asked)
         return
     if st == "notes":                   # notes written: clear / 노트를 썼다: 비운다
         if prompt_free(pane):
@@ -2061,12 +2378,12 @@ def on_stop(pane, transcript):
         tmux("set", "-pu", "-t", pane, "@hivemux-diet-nudge")
         return
     if st in ("pending", "wrap") or (not st and role["diet"]["how"] != "off" and n >= diet_line(folder, role)):
-        # an answer to the user's own question, one that asks the user something, or a window the user is looking
-        # at: a diet now cleared what they were reading. It waits until they have seen it and moved away (seen).
+        # an answer to the user's own question, a turn that opened a question to them (questions.md), or a window
+        # the user is looking at: a diet now cleared what they were reading. It waits until they have seen it and moved away (seen).
         # An answer that asks waits like the others, and is shown again after the fresh start: it used to wait for
         # the answer, so a role that always had a question open never dieted (of a week's 5.5 billion tokens read by
         # one team, half were past the line, most of them held by this)
-        # 사용자가 물은 것의 답, 사용자에게 묻는 답, 사용자가 보고 있는 창: 지금 다이어트하면 읽던 것이 지워졌다. 보고 나서
+        # 사용자가 물은 것의 답, 사용자에게 질문을 연 턴 (questions.md), 사용자가 보고 있는 창: 지금 다이어트하면 읽던 것이 지워졌다. 보고 나서
         # 다른 데로 갈 때까지 기다린다 (seen). 묻는 답도 똑같이 기다리고 새로 시작한 뒤 다시 보여 준다: 답을 받을 때까지
         # 기다리게 했더니 늘 열린 질문이 있는 역할은 다이어트를 못 했다 (한 팀이 한 주에 읽은 55억 토큰의 절반이 기준을
         # 넘긴 것이었고, 거의 이것이 막은 것이었다)
@@ -2074,11 +2391,16 @@ def on_stop(pane, transcript):
         # start: a window always in front of you never dieted / 기준의 1.5배를 넘으면 그래도 한다. 마지막 답은 남겨
         # 새로 시작한 뒤 다시 보여 준다: 늘 켜 둔 창은 다이어트를 영영 못 했다
         text = last_answer(transcript)
-        asks = asks_user(text)
-        held = tmux("show", "-pqv", "-t", pane, "@hivemux-asked").strip() or asks or watched(pane)
+        # asked: a question opened in this turn (new_questions) / 이 턴에 연 질문 (new_questions)
+        held = tmux("show", "-pqv", "-t", pane, "@hivemux-asked").strip() or asked or watched(pane)
         over = held and n >= diet_line(folder, role) * 1.5 and role["diet"]["how"] != "compact"
+        # an answer not seen yet ("done", not "idle": the sidebar marks it seen) that goes now, not held: kept too, so
+        # nothing unread is cleared, whatever it says (a question asked in the window and not in questions.md)
+        # 아직 안 본 답 ("idle" 이 아닌 "done": 사이드바가 봤음으로 바꾼다) 인데 미루지 않고 지금 다이어트하면 그것도
+        # 남긴다: 무슨 말이든 (questions.md 가 아니라 창에서 물은 질문도) 읽지 않은 것은 지우지 않는다
+        unseen = not held and state == "done"
         try:
-            if asks or over:
+            if asked or over or unseen:
                 with open(last_path(folder, role["id"]), "w", encoding="utf-8") as f:
                     f.write(text)
             else:
@@ -2186,12 +2508,25 @@ def last_answer(transcript):
     return ""
 
 
-def asks_user(text):
-    """Does the answer end by asking the user something? A word like "question" alone does not: "no questions left",
-    "still waiting for question 5" / 답변이 사용자에게 무언가 물으며 끝나나? "질문" 이라는 말만으로는 아니다: "질문은
-    없습니다", "5번 질문의 답을 기다립니다\""""
-    t = text[-800:]
-    return bool(re.search(r"\?[\s*)\"']*($|\n)|(답|알려|정|골라|확인|선택|승인|말씀)\s?(해|하여)?\s?(주세요|주십시오|주시|줘)|would you|should I|do you want|let me know|please (confirm|choose|tell)", t, re.I))
+def new_questions(pane, folder, team, role):
+    """Did the role open a question to the user in this turn? Read from questions.md, where roles write them (the
+    team's rule), against its open ones when its last turn ended (@hivemux-questions, short hashes of the headings;
+    "-" for none, so a pane never checked tells itself apart and counts what is open as new, once). Called once a
+    turn (on_stop, bin/hivemux-sdk after_turn): it moves the mark on. The answer's wording was read before (a "?" at
+    the end, "let me know"): a question quoted or asked back was taken for one, and one in other words was missed
+    이 턴에 역할이 사용자에게 질문을 열었나? 역할이 질문을 적는 곳 (팀 규칙) 인 questions.md 를 지난 턴이 끝났을 때
+    열려 있던 것 (@hivemux-questions: 제목의 짧은 해시, 없으면 "-". 한 번도 안 본 칸은 그것으로 구별해 지금 열린 것을
+    한 번 새 것으로 센다) 과 견준다. 턴마다 한 번 부른다 (on_stop, bin/hivemux-sdk after_turn): 표시를 옮긴다. 전에는
+    답의 말투를 읽었다 (끝의 "?", "알려 주세요"): 인용하거나 되묻는 것을 질문으로 알았고, 다른 말로 물으면 놓쳤다"""
+    import hashlib
+    try:
+        heads = {q["head"] for q in open_questions(folder, team) if q["role"] == role["id"]}
+    except Exception:
+        return False                    # unreadable: no hold on a guess / 못 읽음: 짐작으로 미루지 않는다
+    now = sorted(hashlib.sha1(h.encode()).hexdigest()[:10] for h in heads)
+    was = tmux("show", "-pqv", "-t", pane, "@hivemux-questions").strip()
+    tmux("set", "-p", "-t", pane, "@hivemux-questions", " ".join(now) or "-")
+    return bool(set(now) - set(was.split())) if was else bool(now)
 
 
 def diet_line(folder, role):
@@ -2217,10 +2552,14 @@ def diet_line(folder, role):
 
 # ── questions to the user (.hivemux/questions.md) / 사용자에게 묻는 질문 ────────────────────────────────────
 # A role writes them under "## <role> · <time> (waiting for an answer)". A question is open until its heading
-# says it was answered: the role marks it, the user marks it on the team page, or the user types into that
-# role's window (an answer, as far as hivemux can tell).
-# 역할이 "## <역할> · <시각> (답을 기다림)" 아래 적는다. 제목에 답했다고 적힐 때까지 열려 있다: 역할이 바꾸거나,
-# 사용자가 팀 화면에서 표시하거나, 사용자가 그 역할 창에 입력하면 (hivemux 가 아는 한 답이다) 닫힌다.
+# says it was answered, and only two know that: the team page (the user answered or marked it there, and hivemux
+# writes it down) and the role (the user answered in its window, and it writes the answer under the question).
+# hivemux no longer closes a role's questions when the user types into its window: a prompt there may be about
+# anything ("is that fix deployed yet?"), and closing on it took a question off the board before it was answered.
+# 역할이 "## <역할> · <시각> (답을 기다림)" 아래 적는다. 제목에 답했다고 적힐 때까지 열려 있고, 그것을 아는 곳은
+# 둘뿐이다: 팀 화면 (사용자가 거기서 답하거나 표시하면 hivemux 가 적는다) 과 역할 (사용자가 그 창에서 답하면 역할이
+# 답을 질문 아래 적는다). 사용자가 역할 창에 입력했다고 hivemux 가 질문을 닫지는 않는다: 거기 입력은 무엇에 관한
+# 것이든 될 수 있고 ("그 고침 배포됐어?"), 그것으로 닫으면 답하기 전에 질문이 상황판에서 빠졌다.
 WAITING_RE = re.compile(r"\((?:답을 기다림|waiting[^)]*)\)", re.I)
 ANSWERED_RE = re.compile(r"\((?:답변함|답변 받음|answered)[^)]*\)", re.I)
 
@@ -2236,111 +2575,165 @@ def question_sections(text):
     return lines, out
 
 
-def open_questions(folder):
-    """The questions still waiting, for the team page / 아직 답을 기다리는 질문 (팀 화면용)"""
+def asker(team, head):
+    """The role that wrote a question heading ("## <role> · <time> ..."), by any of its names (Korean, English,
+    id, so a screen language switch does not lose it) and the longest that fits, so "개발2" is not "개발"; or None.
+    The one place this is told: the team page, a fresh start's note and the answers all use it
+    질문 제목 ("## <역할> · <시각> ...") 을 쓴 역할. 이름 어느 것으로든 (한국어, 영어, id: 화면 언어를 바꿔도 찾는다),
+    맞는 것 가운데 가장 긴 이름으로 ("개발2" 가 "개발" 이 아니게). 없으면 None. 이것을 가리는 곳은 여기 하나다"""
+    head = re.sub(r"^#+\s*", "", head).split("·")[0].strip().lower()
+    best = None
+    for r in team["role"]:
+        for n in {str(r.get(k) or "").strip().lower() for k in ("name", "name_en", "id")} - {""}:
+            if (head == n or head.startswith(n)) and (best is None or len(n) > best[0]):
+                best = (len(n), r)
+    return best[1] if best else None
+
+
+def open_questions(folder, team=None):
+    """The questions still waiting, for the team page, each with the role that asked / 아직 답을 기다리는 질문 (팀 화면용), 물은 역할과 함께"""
     lines, secs = question_sections(_read(os.path.join(team_dir(folder), "questions.md")))
-    return [{"i": i, "head": h[3:].strip(), "body": "\n".join(b).strip()[:4000]} for i, h, b in secs if not ANSWERED_RE.search(h)]
+    team = team or load(team_dir(folder))
+    return [{"i": i, "head": h[3:].strip(), "role": (asker(team, h) or {}).get("id", ""), "body": "\n".join(b).strip()[:4000]}
+            for i, h, b in secs if not ANSWERED_RE.search(h)]
 
 
-def answer_questions(folder, role=None, index=None):
-    """Mark questions answered: the one at heading index, or every open one of a role / 답변함으로 표시: 그 제목 줄 하나, 또는 한 역할의 열린 것 모두"""
+def locked(path):
+    """A lock beside a file for a read-change-write (hivemux's writers take it; a role's own edit does not, so
+    the file is read again right before writing) / 읽고-고치고-쓰기에 쓰는 파일 옆 잠금 (hivemux 쪽 쓰는 곳이 잡는다.
+    역할의 직접 편집은 잡지 않으니 쓰기 바로 전에 다시 읽는다)"""
+    import contextlib, fcntl
+
+    @contextlib.contextmanager
+    def hold():
+        with open(path + ".lock", "a") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(f, fcntl.LOCK_UN)
+    return hold()
+
+
+def find_question(secs, index, head):
+    """The open question the team page meant: by its heading line, checked against its heading, since a role may
+    have added lines above it since the page read the file; else that heading where it is now; else None
+    팀 화면이 가리킨 열린 질문: 제목 줄 번호로, 그 제목인지 확인해서 (화면이 읽은 뒤 역할이 위에 줄을 더했을 수 있다).
+    아니면 지금 그 제목이 있는 곳. 없으면 None"""
+    open_ = {i: h for i, h, _ in secs if not ANSWERED_RE.search(h)}
+    head = (head or "").strip()
+    if index in open_ and (not head or open_[index][3:].strip() == head):
+        return index
+    return next((i for i, h in open_.items() if head and h[3:].strip() == head), None)
+
+
+def answered(line, stamp):
+    """A heading marked answered / 답변함으로 표시한 제목"""
+    mark = tr(f"(답변함 · {stamp})", f"(answered · {stamp})")
+    return WAITING_RE.sub(mark, line) if WAITING_RE.search(line) else f"{line} {mark}"
+
+
+def answer_question(folder, index, head=""):
+    """Mark one question answered (the team page's Mark answered) / 질문 하나를 답변함으로 표시 (팀 화면)"""
     path = os.path.join(team_dir(folder), "questions.md")
-    lines, secs = question_sections(_read(path))
-    mark = time.strftime(tr("(답변함 · %m월 %d일 %H:%M)", "(answered · %b %d %H:%M)"))
-    hit = False
-    for i, h, _ in secs:
-        if ANSWERED_RE.search(h) or (index is not None and i != index):
-            continue
-        if index is None and not (role and label(role) in h):
-            continue
-        lines[i] = WAITING_RE.sub(mark, h) if WAITING_RE.search(h) else f"{h} {mark}"
-        hit = True
-    if hit:
-        with open(path, "w", encoding="utf-8") as f:
-            f.write("\n".join(lines) + "\n")
-    return hit
+    with locked(path):
+        lines, secs = question_sections(_read(path))
+        i = find_question(secs, index, head)
+        if i is None:
+            return False
+        lines[i] = answered(lines[i], time.strftime(tr("%m월 %d일 %H:%M", "%b %d %H:%M")))
+        _put(path, "\n".join(lines) + "\n")
+    return True
 
 
-# A prompt the user did not type: a teammate's message, a notice of Claude Code's, a diet's own step
-# 사용자가 친 것이 아닌 프롬프트: 팀원의 메시지, Claude Code 의 알림, 다이어트가 친 단계
-NOT_USER_RE = re.compile(r"\s*(<[a-z]+(-[a-z]+)+[\s>]|\[(Cross-session|SYSTEM)|Another Claude session|\(hivemux|/)", re.I)
+# Who typed a prompt: the hook is not told (Claude Code keeps where a prompt came from to itself), so it is told
+# apart here. What hivemux types it writes down first (mark_typed): a prompt that starts as one of those is not
+# the user's, whatever its words or however Claude Code wraps it. Guessing that from the words broke each time a
+# step was worded anew or Claude Code wrapped pastes (<pasted_content>): a diet's fresh start closed the role's
+# open questions. What Claude Code itself puts in (a teammate's message, a background task's notice) and slash
+# commands still go by their fixed forms (NOT_USER_RE)
+# 누가 친 프롬프트인지: 훅은 듣지 못한다 (Claude Code 가 프롬프트의 출처를 밖에 주지 않는다). 그래서 여기서 가린다.
+# hivemux 는 칠 것을 먼저 적어 둔다 (mark_typed): 그중 하나로 시작하는 프롬프트는 말이 무엇이든, Claude Code 가 어떻게
+# 감싸든 사용자의 것이 아니다. 말로 짐작하던 때는 단계의 말을 바꾸거나 Claude Code 가 붙여넣기를 감쌀 때마다
+# (<pasted_content>) 깨졌다: 다이어트의 새로 시작이 역할의 열린 질문을 닫았다. Claude Code 가 스스로 넣는 것 (팀원의
+# 메시지, 배경 작업 알림) 과 슬래시 명령은 여전히 정해진 꼴로 가린다 (NOT_USER_RE)
+NOT_USER_RE = re.compile(r"\s*(<[a-z]+([-_][a-z]+)+[\s>]|\[(Cross-session|SYSTEM)|Another Claude session|\(hivemux|/)", re.I)
 
 
 def on_prompt(pane, text=""):
-    """bin/hivemux-hook, UserPromptSubmit in a role's window: the user answered that role's open questions. A
-    teammate's message comes as one too, and used to mark them answered and hold the diet
-    역할 창의 UserPromptSubmit: 사용자가 그 역할의 열린 질문에 답했다. 팀원의 메시지도 이렇게 와서, 질문을 답한 것으로
-    적고 다이어트를 미루게 했다"""
-    if NOT_USER_RE.match(text):
+    """bin/hivemux-hook, UserPromptSubmit in a role's window: the user is talking with that role, so its diet
+    waits for the conversation (@hivemux-asked). Its questions stay as they are: the role closes one when the
+    prompt answers it (see the questions above)
+    역할 창의 UserPromptSubmit: 사용자가 그 역할과 이야기하는 중이니 다이어트는 대화를 기다린다 (@hivemux-asked).
+    질문은 그대로 둔다: 프롬프트가 답이면 역할이 닫는다 (위 질문 설명)"""
+    # hivemux's own (above), else Claude Code's fixed forms; a paste of the user's is looked at inside its wrapper
+    # hivemux 가 친 것 (위), 아니면 Claude Code 의 정해진 꼴. 사용자가 붙여 넣은 것은 감싸개 안을 본다
+    if was_typed(pane, text) or NOT_USER_RE.match(PASTED_RE.sub("", text)):
         return
-    found = role_of(pane)
-    if found:
-        answer_questions(found[1], found[3])
-        # the user's own turn, not a diet's typed step / 다이어트가 친 단계가 아닌 사용자의 턴
-        if tmux("show", "-pqv", "-t", pane, "@hivemux-diet").strip() not in ("notes", "compacting", "clear", "after"):
-            tmux("set", "-p", "-t", pane, "@hivemux-asked", "1")
+    # the user's own turn, not a diet's typed step / 다이어트가 친 단계가 아닌 사용자의 턴
+    if role_of(pane) and tmux("show", "-pqv", "-t", pane, "@hivemux-diet").strip() not in ("notes", "compacting", "clear", "after"):
+        tmux("set", "-p", "-t", pane, "@hivemux-asked", "1")
 
 
-def question_done(session, index):
+def question_done(session, index, head=""):
     """The team page's Mark answered / 팀 화면의 답변 완료로 표시"""
     session, folder = project(session)
-    if not answer_questions(folder, index=int(index)):
-        die(tr("그 질문을 찾을 수 없습니다", "That question was not found"))
+    if not answer_question(folder, int(index), head):
+        die(tr("그 질문을 찾을 수 없습니다 (이미 답했거나 바뀌었습니다)", "That question was not found (answered or changed)"))
 
 
 def question_answer(session, answers):
-    """The team page's Send and Send all: answers [{"index", "text"}] go to the roles that asked, one message per
-    role (each wakes once), straight, not through the lead; each is written under its question and marked answered.
-    A role whose prompt has text in it, or that is not running, keeps its questions open
-    팀 화면의 보내기, 모두 보내기: 답 [{"index", "text"}] 을 질문한 역할에게 리드를 거치지 않고 역할마다 한 메시지로
-    보낸다 (역할마다 한 번 깨어난다). 답은 질문 아래에 적고 답변함으로 표시한다. 입력창에 쓰던 글이 있거나 돌지 않는
-    역할의 질문은 열린 채로 둔다"""
+    """The team page's Send and Send all: answers [{"index", "head", "text"}] go to the roles that asked, one message
+    per role (each wakes once), straight, not through the lead; each is written under its question and marked
+    answered before the role is woken, so it finds them there. A role whose prompt has text in it, or that is not
+    running, keeps its questions open
+    팀 화면의 보내기, 모두 보내기: 답 [{"index", "head", "text"}] 을 질문한 역할에게 리드를 거치지 않고 역할마다 한
+    메시지로 보낸다 (역할마다 한 번 깨어난다). 답은 역할을 깨우기 전에 질문 아래 적고 답변함으로 표시해, 역할이 거기서
+    찾는다. 입력창에 쓰던 글이 있거나 돌지 않는 역할의 질문은 열린 채로 둔다"""
     session, folder = project(session)
     team = load(team_dir(folder))
     path = os.path.join(team_dir(folder), "questions.md")
-    lines, secs = question_sections(_read(path))
-    heads = {i: h for i, h, _ in secs if not ANSWERED_RE.search(h)}
     lead = next((r for r in team["role"] if r["lead"]), None)
     live = {p["role"]: p["pane"] for p in panes(session) if p["role"] and not SHELLS.match(p["cmd"])}
-    groups = {}
-    for a in answers if isinstance(answers, list) else []:
-        i, text = int(a.get("index", -1)), " ".join(str(a.get("text", "")).split())[:2000]
-        if i not in heads or not text:
-            continue
-        # the role named in the heading ("## <role> · <time> ..."); the longest name, so "개발2" is not "개발"
-        # 제목에 적힌 역할 ("## <역할> · <시각> ..."). 가장 긴 이름으로: "개발2" 가 "개발" 로 잡히지 않게
-        who = max((r for r in team["role"] if label(r) in heads[i]), key=lambda r: len(label(r)), default=None) or lead
-        if who:
-            groups.setdefault(who["id"], (who, []))[1].append((i, text))
-    if not groups:
-        die(tr("보낼 답이 없습니다", "No answers to send"))
-    sent, left = [], []
-    for who, items in groups.values():
-        pane = live.get(who["id"])
-        if not pane or not prompt_free(pane):
-            left.append(label(who))
-            continue
-        parts = [f"[{WAITING_RE.sub('', heads[i][3:]).strip()}] {text}" for i, text in items]
-        type_in(pane, ai("(hivemux 팀 화면) 사용자가 질문에 답했습니다. questions.md 에는 hivemux 가 적었습니다: ",
-                         "(hivemux team page) The user answered your questions; hivemux wrote them in questions.md: ") + " / ".join(parts))
-        sent.append(label(who))
-        stamp = time.strftime(tr("%m월 %d일 %H:%M", "%b %d %H:%M"))
-        for i, text in items:
-            heads[i] = None                     # done / 끝남
-            lines[i] = (WAITING_RE.sub(tr(f"(답변함 · {stamp})", f"(answered · {stamp})"), lines[i]) if WAITING_RE.search(lines[i])
-                        else lines[i] + tr(f" (답변함 · {stamp})", f" (answered · {stamp})"))
-    # the answers under their questions, from the bottom up so the line numbers above stay right
-    # 답을 질문 아래에. 위쪽 줄 번호가 그대로이게 아래부터
-    done = sorted(((i, t) for _, items in groups.values() for i, t in items if heads.get(i, 0) is None), reverse=True)
-    ends = {i: (secs[k + 1][0] if k + 1 < len(secs) else len(lines)) for k, (i, _, _) in enumerate(secs)}
-    for i, text in done:
-        end = ends[i]
-        while end > i + 1 and not lines[end - 1].strip():
-            end -= 1
-        lines.insert(end, tr(f"- **사용자 답 (팀 화면)**: {text}", f"- **The user's answer (team page)**: {text}"))
-    if done:
-        with open(path, "w", encoding="utf-8") as f:
-            f.write("\n".join(lines) + "\n")
+    stamp = time.strftime(tr("%m월 %d일 %H:%M", "%b %d %H:%M"))
+    sent, left, msgs = [], [], []
+    # read, change and write under the lock, the file read again just now; type only after it is written
+    # 잠금 안에서 방금 다시 읽은 파일을 고쳐 쓴다. 치는 것은 다 쓴 뒤에
+    with locked(path):
+        lines, secs = question_sections(_read(path))
+        groups = {}
+        for a in answers if isinstance(answers, list) else []:
+            text = " ".join(str(a.get("text", "")).split())[:2000]
+            i = find_question(secs, int(a.get("index", -1)), str(a.get("head", "")))
+            who = asker(team, lines[i]) or lead if i is not None else None
+            if text and who:
+                groups.setdefault(who["id"], (who, {}))[1][i] = text
+        if not groups:
+            die(tr("보낼 답이 없습니다 (이미 답했거나 바뀌었습니다)", "No answers to send (answered or changed)"))
+        done = {}
+        for who, items in groups.values():
+            pane = live.get(who["id"])
+            if not pane or not prompt_free(pane):
+                left.append(label(who))
+                continue
+            parts = [f"[{WAITING_RE.sub('', lines[i][3:]).strip()}] {text}" for i, text in items.items()]
+            msgs.append((pane, ai("(hivemux 팀 화면) 사용자가 질문에 답했습니다. questions.md 에는 hivemux 가 적었습니다: ",
+                                  "(hivemux team page) The user answered your questions; hivemux wrote them in questions.md: ") + " / ".join(parts)))
+            sent.append(label(who))
+            done.update(items)
+        # the answers under their questions, from the bottom up so the line numbers above stay right
+        # 답을 질문 아래에. 위쪽 줄 번호가 그대로이게 아래부터
+        ends = {i: (secs[k + 1][0] if k + 1 < len(secs) else len(lines)) for k, (i, _, _) in enumerate(secs)}
+        for i in sorted(done, reverse=True):
+            end = ends[i]
+            while end > i + 1 and not lines[end - 1].strip():
+                end -= 1
+            lines.insert(end, tr(f"- **사용자 답 (팀 화면)**: {done[i]}", f"- **The user's answer (team page)**: {done[i]}"))
+            lines[i] = answered(lines[i], stamp)
+        if done:
+            _put(path, "\n".join(lines) + "\n")
+    for pane, msg in msgs:
+        type_in(pane, msg)
     msg = tr(f"{', '.join(sent)}에게 보냈습니다", f"Sent to {', '.join(sent)}") if sent else ""
     if left:
         msg += (" · " if msg else "") + tr(f"{', '.join(left)}: 돌고 있지 않거나 입력창에 쓰던 글이 있어 보내지 못했습니다",
@@ -2351,9 +2744,16 @@ def question_answer(session, answers):
 
 
 def claude_pid(pane):
-    """The pid of the Claude running in a pane: a child of its shell, or of the API terminal there (bin/hivemux-sdk
-    runs the SDK's own claude under its python)
-    칸에서 도는 Claude 의 pid: 셸의 자식, 또는 거기 API 터미널의 자식 (bin/hivemux-sdk 는 SDK 의 claude 를 python 아래에 띄운다)"""
+    """The pid of the Claude running in a pane: the one its hook recorded (@claude_pid, checked by start time, the
+    one way hivemux knows a Claude: bin/hivemux-claude-pid, which also knows an npm install run as node), else a
+    "claude" child of its shell or of the API terminal there (bin/hivemux-sdk runs the SDK's own claude under its python)
+    칸에서 도는 Claude 의 pid: 훅이 적은 것 (@claude_pid, 시작 시각으로 확인. hivemux 가 Claude 를 아는 하나의 길:
+    bin/hivemux-claude-pid. node 로 도는 npm 설치도 안다). 없으면 셸이나 거기 API 터미널의 "claude" 자식
+    (bin/hivemux-sdk 는 SDK 의 claude 를 python 아래에 띄운다)"""
+    pid = subprocess.run(["bash", "-c", '. "$1"; hivemux_claude_pid "$2"', "_", os.path.join(HERE, "hivemux-claude-pid"), pane],
+                         stdin=subprocess.DEVNULL, capture_output=True, text=True).stdout.strip()
+    if pid.isdigit():
+        return pid
     shell = tmux("display", "-p", "-t", pane, "#{pane_pid}").strip()
     out = subprocess.run(["ps", "-ax", "-o", "pid=,ppid=,comm="], capture_output=True, text=True, errors="replace").stdout
     procs = [p for p in (line.split(None, 2) for line in out.splitlines()) if len(p) == 3]
@@ -2373,13 +2773,12 @@ def remember_pid(folder, pane, role):
     if not pid:
         return
     path = os.path.join(team_dir(folder), "pids.tsv")
-    try:
-        lines = open(path, encoding="utf-8").read().splitlines()[-400:]
-    except OSError:
-        lines = []
-    lines.append(f"{int(time.time())}\t{pid}\t{role['id']}")
-    with open(path, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\n")
+    # every role's SessionStart comes at once on `team up`: one at a time, or lines were lost
+    # `team up` 에서는 모든 역할의 SessionStart 가 한꺼번에 온다: 하나씩. 아니면 줄을 잃었다
+    with locked(path):
+        lines = _read(path).splitlines()[-400:]
+        lines.append(f"{int(time.time())}\t{pid}\t{role['id']}")
+        _put(path, "\n".join(lines) + "\n")
 
 
 def pid_role(folder, pid, at):
@@ -2410,10 +2809,10 @@ def on_start(pane, sid, source):
     # a fresh start in place of the /clear (bin/hivemux-claude-update: the cleared conversation was empty) carries on too
     # /clear 대신 새로 시작함 (bin/hivemux-claude-update: 비운 대화가 비어 있었다): 그래도 이어 간다
     if st == "clear" and source in ("clear", "startup"):
-        time.sleep(1.0)
+        wait_free(pane, 8)      # typed (@files): only once the fresh prompt is up / 쳐 넣는다 (@파일): 새 입력창이 뜬 뒤에
         tmux("set", "-p", "-t", pane, "@hivemux-diet", "after")
         start, again = start_note(session, folder, team, role)
-        type_in(pane, fresh_ask([start, notes_path(folder, role["id"])], again))
+        type_in(pane, fresh_ask([start, notes_path(folder, role["id"])], again), attach=True)   # @files: typed, not through the mod / @파일: mod 가 아니라 쳐 넣는다
     elif st == "compacting" and source == "compact":
         tmux("set", "-p", "-t", pane, "@hivemux-diet", "after")
     elif st in ("notes", "clear", "compacting"):
@@ -2741,19 +3140,31 @@ def watch_runner(folder):
     """Start the project's runner unless it runs / 프로젝트의 실행기가 없으면 띄운다"""
     if not any(w.get("on") for w in watches(folder)):
         return
-    pidf = os.path.join(watch_dir(folder), "runner.pid")
-    try:
-        pid = int(open(pidf).read().split()[0])
-        os.kill(pid, 0)
-        if "watch-loop" in subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout:
-            return
-    except (OSError, ValueError, IndexError):
-        pass
+    # the runner holds runner.lock while it runs (watch_loop): two started at once, one stays
+    # 실행기는 도는 동안 runner.lock 을 잡는다 (watch_loop): 둘이 함께 떠도 하나만 남는다
+    if not runner_lock(folder, test=True):
+        return
     log = open(os.path.join(watch_dir(folder), "runner.log"), "a")
-    p = subprocess.Popen([sys.executable, os.path.realpath(__file__), "watch-loop", folder], stdin=subprocess.DEVNULL,
-                         stdout=log, stderr=log, start_new_session=True, cwd=folder, env=quiet_env())
-    with open(pidf, "w") as f:
-        f.write(str(p.pid))
+    subprocess.Popen([sys.executable, os.path.realpath(__file__), "watch-loop", folder], stdin=subprocess.DEVNULL,
+                     stdout=log, stderr=log, start_new_session=True, cwd=folder, env=quiet_env())
+
+
+def runner_lock(folder, test=False):
+    """The runner's lock, taken without waiting: the open file while held (keep it), else None. test: only whether
+    it is free (it is let go at once)
+    실행기 잠금. 기다리지 않고 잡는다: 잡았으면 연 파일 (들고 있는다), 아니면 None. test: 비었는지만 (바로 놓는다)"""
+    import fcntl
+    os.makedirs(watch_dir(folder), exist_ok=True)
+    f = open(os.path.join(watch_dir(folder), "runner.lock"), "a")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        return None
+    if test:
+        f.close()
+        return True
+    return f
 
 
 def _sh(cmd, cwd, timeout, out=None):
@@ -2833,6 +3244,9 @@ def _watch_wake(folder, path, w):
 def watch_loop(folder):
     """The runner: every 20 seconds, the watches that are due; ends when none is on / 실행기: 20초마다 때가 된 감시. 켜진 것이 없으면 끝"""
     d = watch_dir(folder)
+    held = runner_lock(folder)
+    if not held:                # another runner has it / 다른 실행기가 잡고 있다
+        return
     while True:
         now = int(time.time())
         on = 0
@@ -2918,13 +3332,30 @@ def _honey(session, team, start, end):
     return out
 
 
+def _day(day):
+    """(start, end) of a local day as epochs. Not start + 86400: a day the clocks change is 23 or 25 hours
+    하루 (현지) 의 (시작, 끝) epoch. 시작 + 86400 이 아니다: 시계를 바꾸는 날은 23 이나 25 시간이다"""
+    import datetime
+    at = lambda d: int(datetime.datetime.combine(d, datetime.time()).timestamp())
+    return at(day), at(day + datetime.timedelta(days=1))
+
+
+def _born(path):
+    """When a file was made: its birth time (macOS), else its change time. getctime alone is the last change of
+    its inode on macOS and Linux, so a file only renamed or chmod-ed today showed as new
+    파일을 만든 때: 생긴 시각 (macOS), 없으면 바뀐 시각. getctime 만으로는 macOS 와 리눅스에서 inode 를 마지막으로
+    바꾼 때라, 오늘 이름만 바꾸거나 권한만 바꾼 파일이 새것으로 보였다"""
+    st = os.stat(path)
+    return getattr(st, "st_birthtime", st.st_ctime)
+
+
 def honey_today(session):
     """Today's honey of the team, for the team page's title line without building the whole report
     팀의 오늘 꿀. 리포트 전체를 만들지 않고 팀 화면 제목 줄에"""
     import datetime
     session, folder = project(session)
-    start = int(datetime.datetime.combine(datetime.date.today(), datetime.time()).timestamp())
-    return sum(_honey(session, load(team_dir(folder)), start, start + 86400).values())
+    start, end = _day(datetime.date.today())
+    return sum(_honey(session, load(team_dir(folder)), start, end).values())
 
 
 def report(session, date=None):
@@ -2933,8 +3364,8 @@ def report(session, date=None):
     session, folder = project(session)
     team = load(team_dir(folder))
     day = datetime.date.fromisoformat(date) if date else datetime.date.today()
-    start = int(datetime.datetime.combine(day, datetime.time()).timestamp())
-    end = start + 86400
+    start, end = _day(day)
+    before = _day(day - datetime.timedelta(days=1))[0]
     now = int(time.time())
     names = {r["id"]: label(r) for r in team["role"]}
     roles = {r["id"]: {"id": r["id"], "name": label(r), "model": r["model"], "effort": r["effort"], "segs": [], "work": 0,
@@ -2942,7 +3373,7 @@ def report(session, date=None):
                        "handoffs": 0} for r in ranked(team)}
     # states: what each role did when (a state lasts until the next one) / 상태: 다음 상태까지 이어진다
     by = {}
-    for at, rid, st in _log(folder, "states.log", start - 86400, end, 3):
+    for at, rid, st in _log(folder, "states.log", before, end, 3):
         by.setdefault(rid, []).append((int(at), st))
     for rid, ev in by.items():
         if rid not in roles:
@@ -2988,7 +3419,7 @@ def report(session, date=None):
         if rid in roles and (rid, rel) not in seen:
             seen.add((rid, rel))
             roles[rid]["files"].append(rel)
-            outputs.append({"role": rid, "name": names.get(rid, rid), "path": rel, "at": int(at), "new": not os.path.exists(path) or os.path.getctime(path) >= start})
+            outputs.append({"role": rid, "name": names.get(rid, rid), "path": rel, "at": int(at), "new": not os.path.exists(path) or _born(path) >= start})
     for rid, n in _honey(session, team, start, end).items():
         if rid in roles:
             roles[rid]["honey"] = n
@@ -3079,7 +3510,7 @@ def diet_now(session, rid):
         print(tr(f"{label(role)}: 다이어트를 시작했습니다", f"{label(role)}: diet started"))
     else:
         tmux("set", "-p", "-t", p["pane"], "@hivemux-diet", "pending")
-        if p.get("bg"):
+        if p.get("agents") or p.get("shells"):
             print(tr(f"{label(role)}: 배경 일이 돌고 있습니다. 다음 턴이 끝나면 그 일을 마무리하라고 하고, 쉬면 다이어트합니다",
                      f"{label(role)}: background work is running. When its turn ends it is asked to wrap that up, then diets at rest"))
         else:
@@ -3140,6 +3571,8 @@ def main(argv):
             nudge_check(args[0], n)
     elif cmd == "nudge-text" and len(args) == 1:
         print(nudge_text(args[0]))
+    elif cmd == "typed" and len(args) == 2:
+        mark_typed(*args)        # bin/hivemux-account, before it types into a pane / 칸에 치기 전에
     elif cmd == "prompted" and len(args) in (1, 2):
         on_prompt(*args)
     elif cmd == "seen" and len(args) == 1:

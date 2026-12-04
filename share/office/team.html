@@ -1029,7 +1029,7 @@ function renderProgress(m) {
   m.innerHTML = `
     <section class="col a-roles" aria-labelledby="h-roles"><h2 class="sec" id="h-roles">${tr('역할', 'Roles')}<em>${tr('순서대로', 'In order')}</em></h2><div class="stack" id="p-roles"></div></section>
     <section class="col a-main" aria-labelledby="h-goal"><h2 class="sec" id="h-goal">${lead ? tr(`리드(${esc(lead.name)})에게 목표`, `A goal for the lead (${esc(lead.name)})`) : tr('목표', 'Goal')}<em>${tr('리드가 계획해 역할에게 나눕니다', 'The lead plans it and assigns the work')}</em></h2>
-      ${goalCard(t)}<div class="card flowcard" id="p-flow" aria-live="off"></div><div class="card flowcard" id="p-watch" hidden></div></section>
+      ${(t.skipped || []).length ? `<p class="hint bad" role="alert">${tr(`team.toml 의 역할 id ${esc(t.skipped.map(x => `"${x}"`).join(', '))} 는 쓸 수 없어 뺐습니다. 영어 소문자로 시작하고 소문자, 숫자, _ - 만 (24자까지) 쓸 수 있습니다.`, `Role id ${esc(t.skipped.map(x => `"${x}"`).join(', '))} in team.toml cannot be used and was left out. Start with a-z, then a-z 0-9 _ - (24 at most).`)}</p>` : ''}${goalCard(t)}<div class="card flowcard" id="p-flow" aria-live="off"></div><div class="card flowcard" id="p-watch" hidden></div></section>
     <aside class="col a-inbox" aria-labelledby="h-inbox"><h2 class="sec" id="h-inbox">${tr('나에게 온 것', 'For me')}<em id="p-n"></em></h2><div class="stack" id="p-inbox"></div></aside>`;
   bindGoal();
 }
@@ -1129,7 +1129,7 @@ function progWatch(t) {
 function forMe(t) {
   const out = [], trust = t.roles.filter(r => r.trust);
   if (trust.length) out.push({ kind: 'trust', roles: trust });
-  (t.questions || []).forEach(q => out.push({ kind: 'q', q, r: t.roles.find(r => q.head.includes(r.name)) }));
+  (t.questions || []).forEach(q => out.push({ kind: 'q', q, r: qRole(t, q) }));
   t.roles.filter(r => kOf(r) === 'wait' && !r.trust).forEach(r => out.push({ kind: 'wait', r }));
   return out;
 }
@@ -1143,7 +1143,7 @@ function inbox(t, items) {
       <pre>${esc(x.q.body)}</pre>
       <p class="small muted">${tr(`질문한 역할의 창에 번호를 붙여 답변하십시오. 해당 역할이 불분명하면 리드(${esc(lead.name || '')})에게 답변하십시오.`, `Answer in the window of the role that asked, citing the number. If unsure which role asked, answer the lead (${esc(lead.name || '')}).`)}</p>
       <div class="iacts">${(x.r || lead).pane ? `<button class="btn primary" type="button" data-act="goto" data-pane="${esc((x.r || lead).pane)}">${tr(`${esc((x.r || lead).name)} 창에서 답하기`, `Answer in ${esc((x.r || lead).name)}'s window`)}</button>` : ''}
-        <button class="btn" type="button" data-act="qdone" data-i="${x.q.i}">${tr('답변 완료로 표시', 'Mark as answered')}</button></div></div>`;
+        <button class="btn" type="button" data-act="qdone" data-i="${x.q.i}" data-head="${esc(x.q.head)}">${tr('답변 완료로 표시', 'Mark as answered')}</button></div></div>`;
     return `<div class="card item wait"><div class="ih"><span class="dot wait"></span><b>${tr(`${esc(x.r.name)}의 응답 대기`, `${esc(x.r.name)} is waiting`)}</b>${x.r.since ? `<time class="r" data-since="${x.r.since}">${ago(x.r.since)}</time>` : ''}</div>
       <p>${tr('권한 요청이나 질문에 답을 기다리고 있습니다. 창에서 답하면 이어서 일합니다.', 'It waits for an answer to a permission request or a question; answer in its window and it carries on.')}</p>
       <div class="iacts">${x.r.pane ? `<button class="btn primary" type="button" data-act="goto" data-pane="${esc(x.r.pane)}">${tr('창으로 이동', 'Go to window')}</button>` : ''}</div></div>`;
@@ -1180,7 +1180,8 @@ function mdLite(text) {
   return out + (list ? '</ul>' : '');
 }
 // the role a question came from: the longest role name in its heading / 질문한 역할: 제목에 든 가장 긴 역할 이름
-const qRole = (t, q) => t.roles.filter(r => q.head.includes(r.name)).sort((a, b) => b.name.length - a.name.length)[0] || leadOf(t);
+// the role that asked, as bin/hivemux-team tells it (asker), not guessed here / 물은 역할: bin/hivemux-team 이 가린 것 (asker), 여기서 짐작하지 않는다
+const qRole = (t, q) => t.roles.find(r => r.id === q.role) || leadOf(t);
 // the choices a question offers ("A. …", "(추천) B. …"), for one-click picks / 질문의 선택지 ("A. …"), 한 번에 고르게
 const qPicks = q => [...new Set((q.body.match(/^\s*[-*]?\s*(?:\(추천\)\s*|\(recommended\)\s*)?([A-F])[.)]\s/gmi) || []).map(x => x.match(/([A-F])[.)]/i)[1].toUpperCase()))];
 function renderBoard(m) {
@@ -1249,7 +1250,10 @@ function boardBar(t) {
   $('#b-bar').hidden = !qs.length;
 }
 async function sendAnswers(ids) {
-  const answers = ids.map(i => ({ index: i, text: (S.drafts[i] || '').trim() })).filter(a => a.text);
+  // the heading goes with its line number, so a question that moved is still found and another is never answered
+  // 제목도 줄 번호와 함께 보낸다: 자리가 옮겨진 질문도 찾고, 다른 질문에 답하지 않는다
+  const heads = Object.fromEntries(((team() || {}).questions || []).map(q => [q.i, q.head]));
+  const answers = ids.map(i => ({ index: i, head: heads[i] || '', text: (S.drafts[i] || '').trim() })).filter(a => a.text);
   if (!answers.length) return toast(tr('답을 적으십시오', 'Please write an answer.'));
   const r = await post('/team/question/answer', { ...P(), answers });
   toast(r.say || (r.ok ? tr('보냈습니다', 'Sent.') : tr('보내지 못했습니다', 'Could not send.')));
@@ -1674,7 +1678,7 @@ const ACT = {
   qsend: b => sendAnswers([+b.dataset.q]),
   qsendall: () => sendAnswers((team().questions || []).map(q => q.i)),
   qpick: b => { const ta = $('#qa' + b.dataset.q); const rest = ta.value.replace(/^[A-F](\s|$)/, '').trim(); ta.value = b.dataset.v + (rest ? ' ' + rest : ''); S.drafts[b.dataset.q] = ta.value; boardBar(team()); ta.focus(); },
-  qdone: async b => { b.disabled = true; const r = await post('/team/question/done', { ...P(), index: +b.dataset.i }); if (!r.ok) toast(r.say || tr('표시하지 못했습니다', 'Could not mark it.')); S.sig = ''; load(); },
+  qdone: async b => { b.disabled = true; const r = await post('/team/question/done', { ...P(), index: +b.dataset.i, head: b.dataset.head || '' }); if (!r.ok) toast(r.say || tr('표시하지 못했습니다', 'Could not mark it.')); S.sig = ''; load(); },
   trust: async () => { const r = await post('/team/trust', P()); toast(r.say); S.sig = ''; setTimeout(load, 1500); },
   wstop: async b => { b.disabled = true; const x = await post('/team/watch/stop', { ...P(), name: b.dataset.name }); toast(x.say); load(); },
   dietnow: async b => { b.disabled = true; const x = await post('/team/diet', { ...P(), id: b.dataset.id }); toast(x.say); load(); },

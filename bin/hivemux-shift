@@ -7,6 +7,7 @@
 #   hivemux-shift status              "on <since>" or "off <since>"
 #   hivemux-shift --popup <off|on> <client> [<scope>]   ask first, in a popup (sidebar menu) / 먼저 묻는다, 팝업에서 (사이드바 메뉴)
 #   hivemux-shift watch               (in the background) stop the marked Claudes as they become free
+#   hivemux-shift rename <old> <new>  a project was renamed (bin/hivemux-rename-project) / 프로젝트 이름이 바뀌었다
 # <scope>: --pane <pane id> (one Claude) or --project <session> (a project's Claudes). One clocked out by
 # itself goes home while the others work on; it comes back on its own clock in, its project's, or everyone's.
 # <scope>: --pane <칸 id> (Claude 하나) 또는 --project <세션> (프로젝트의 Claude). 혼자 퇴근한 Claude 는 다른 Claude 가
@@ -34,12 +35,35 @@ mkdir -p "$STATE_DIR"
 log() { [ "$(wc -c 2>/dev/null < "$LOG" || echo 0)" -gt 1048576 ] && mv -f "$LOG" "$LOG.1"; printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG"; }
 SHELLS='^-?(zsh|bash|fish|sh|dash|tcsh|ksh|login)$'
 
-claude_pid() { ps -ax -o pid=,ppid=,comm= | awk -v p="$1" '$2 == p && $3 ~ /(^|\/)(claude|node)$/ { print $1; exit }'; }
+# hold <lock dir>: take a mkdir lock (macOS has no flock); one whose holder is gone, or that has had no pid for a
+# minute (killed while starting), is taken over. 1 = held by a live one / 0 = 잡았다
+# hold <잠금 폴더>: mkdir 잠금을 잡는다 (macOS 에는 flock 이 없다). 잡은 쪽이 없어졌거나 1분 동안 pid 가 없는 잠금
+# (시작하다 죽음) 은 넘겨받는다. 1 = 살아 있는 쪽이 잡고 있다
+hold() {
+  local i
+  until mkdir "$1" 2>/dev/null; do
+    i="$(cat "$1/pid" 2>/dev/null)"
+    if { [ -n "$i" ] && ! kill -0 "$i" 2>/dev/null; } || { [ -z "$i" ] && [ -n "$(find "$1" -maxdepth 0 -mmin +1 2>/dev/null)" ]; }; then
+      rm -rf "${1:?}"; continue
+    fi
+    return 1
+  done
+  echo $$ > "$1/pid"
+}
+# offwork.tsv is read and written again by off, on, forget and rename, which can run together (a project closing
+# while you clock in): alone, else one wrote back what it had read and another's change was lost
+# offwork.tsv 는 off, on, forget, rename 이 읽고 다시 쓰는데 함께 돌 수 있다 (출근하는 동안 프로젝트를 닫음): 혼자 한다.
+# 아니면 하나가 읽은 것을 다시 써서 다른 쪽의 변경을 잃었다
+LISTLOCK="$LIST.lock"
+listlock() { local i; for i in $(seq 3000); do hold "$LISTLOCK" && { trap 'rm -rf "$LISTLOCK"' EXIT; return 0; }; sleep 0.1; done; rm -rf "$LISTLOCK"; hold "$LISTLOCK"; trap 'rm -rf "$LISTLOCK"' EXIT; }
+listfree() { rm -rf "$LISTLOCK"; trap - EXIT; }
+
+. "$(dirname "$(realpath "$0" 2>/dev/null || echo "$0")")/hivemux-claude-pid"   # hivemux_claude_pid <pane>
 running() {   # running [<scope>]: "<pane> <pane pid>" of every pane running a Claude / Claude 가 도는 칸마다
   local p pp sid sess
   t list-panes -a -F "#{pane_id}	#{pane_pid}	#{?@claude_session,#{@claude_session},-}	#{session_name}" |
     while IFS=$'\t' read -r p pp sid sess; do
-      [ "$sid" != - ] && [ -n "$(claude_pid "$pp")" ] && in_scope "$p" "$sess" "$@" && echo "$p $pp"
+      [ "$sid" != - ] && [ -n "$(hivemux_claude_pid "$p")" ] && in_scope "$p" "$sess" "$@" && echo "$p $pp"
     done
 }
 in_scope() { # in_scope <pane> <session> [--pane <id> | --project <session>]
@@ -62,7 +86,7 @@ stop() {
   # clocked in meanwhile: leave it be / 그사이 출근했으면 그대로 둔다
   [ -n "$(t show -pqv -t "$pane" @claude_offwork)" ] || return 0
   pp="$(t display -p -t "$pane" '#{pane_pid}')" || return 0
-  pid="$(claude_pid "$pp")"
+  pid="$(hivemux_claude_pid "$pane")"
   [ -n "$pid" ] || { t set -pu -t "$pane" @claude_offwork; return 0; }
   st="$(t show -pqv -t "$pane" @claude_state)"
   case "$st" in run|wait) return 1 ;; esac   # overtime / 야근
@@ -81,15 +105,25 @@ stop() {
 watch() {
   trap '' INT HUP
   local lock="/tmp/hivemux-shift-$(id -u)-$(t display -p '#{pid}')" i p left
-  # held by a live watcher, or one just starting (no pid yet) / 살아 있는 watch, 또는 막 시작한 watch (pid 아직 없음)
-  mkdir "$lock" 2>/dev/null || { i="$(cat "$lock/pid" 2>/dev/null)"; [ -z "$i" ] || kill -0 "$i" 2>/dev/null && exit 0; }
-  echo $$ > "$lock/pid"; trap 'rm -rf "$lock"' EXIT
+  marked() { t list-panes -a -F '#{pane_id} #{@claude_offwork}' | awk '$2 != "" { print $1 }'; }
+  # held by a live watcher, or one just starting / 살아 있는 watch, 또는 막 시작한 watch
+  hold "$lock" || exit 0
+  trap 'rm -rf "$lock"' EXIT
   for i in $(seq 43200); do          # 36 hours at most / 최대 36시간
     left=0
-    for p in $(t list-panes -a -F '#{pane_id} #{@claude_offwork}' | awk '$2 != "" { print $1 }'); do
+    for p in $(marked); do
       stop "$p" || left=$((left + 1))
     done
-    [ "$left" = 0 ] && exit 0
+    if [ "$left" = 0 ]; then
+      # One clocked out during this pass started a watcher that left at this lock: look once more after letting
+      # go, and go on if one is marked and no other watcher took over. Before, it stayed on overtime for good
+      # 이번 바퀴 동안 퇴근한 Claude 의 watch 는 이 잠금을 보고 나갔다: 잠금을 놓은 뒤 한 번 더 보고, 표시된 것이 있고
+      # 다른 watch 가 넘겨받지 않았으면 이어 간다. 전에는 그 Claude 가 끝없이 야근했다
+      rm -rf "$lock"; trap - EXIT
+      [ -n "$(marked)" ] && hold "$lock" || exit 0
+      trap 'rm -rf "$lock"' EXIT
+      continue
+    fi
     sleep 3
   done
 }
@@ -97,27 +131,28 @@ watch() {
 off() { # off [<scope>]
   local p pp n=0 busy=0 now server pane target sid cwd srv bee new=" "; now="$(date +%s)"; server="$(t display -p '#{pid}')"
   [ -n "$1" ] || [ "$(state)" = on ] || { echo "$(say "이미 퇴근했습니다." "Already clocked out.")"; return 0; }
-  : > "$LIST.tmp"
+  listlock
+  local tmp; tmp="$(mktemp "$LIST.XXXXXX")"
   while read -r p pp; do
     # one already going home (overtime) / 이미 퇴근하는 중 (야근)
     [ -n "$1" ] && [ -n "$(t show -pqv -t "$p" @claude_offwork)" ] && continue
     # read splits on runs of tabs, so an empty field is "-" / read 는 이어진 탭을 하나로 보므로 빈 칸은 "-"
     printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$p" "$(t display -p -t "$p" '#{session_name}:#{window_index}.#{pane_index}')" \
       "$(t show -pqv -t "$p" @claude_session)" "$(t show -pqv -t "$p" @claude_cwd)" "$server" "$("$HM_BIN/hivemux-bees" id "$p")" \
-      | awk 'BEGIN { FS = OFS = "\t" } { for (i = 1; i <= NF; i++) if ($i == "") $i = "-"; print }' >> "$LIST.tmp"
+      | awk 'BEGIN { FS = OFS = "\t" } { for (i = 1; i <= NF; i++) if ($i == "") $i = "-"; print }' >> "$tmp"
     t set -p -t "$p" @claude_offwork 1; n=$((n + 1)); new="$new$p "
     case "$(t show -pqv -t "$p" @claude_state)" in run|wait) busy=$((busy + 1)) ;; esac
   done < <(running "$@")
-  [ "$n" -gt 0 ] || [ -z "$1" ] || { rm -f "$LIST.tmp"; echo "$(say "퇴근할 Claude 가 없습니다." "No Claude to clock out.")"; return 0; }
+  [ "$n" -gt 0 ] || [ -z "$1" ] || { rm -f "$tmp"; listfree; echo "$(say "퇴근할 Claude 가 없습니다." "No Claude to clock out.")"; return 0; }
   # the ones already home (clocked out by themselves) stay on the list / 이미 집에 간 Claude (혼자 퇴근) 는 목록에 남는다
   if [ -f "$LIST" ]; then
     while IFS=$'\t' read -r pane target sid cwd srv bee; do
       p="$(where "$pane" "$target" "$srv")"
       [ -n "$p" ] && [[ "$new" == *" $p "* ]] && continue
-      printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$pane" "$target" "$sid" "$cwd" "$srv" "$bee" >> "$LIST.tmp"
+      printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$pane" "$target" "$sid" "$cwd" "$srv" "$bee" >> "$tmp"
     done < "$LIST"
   fi
-  mv -f "$LIST.tmp" "$LIST"
+  mv -f "$tmp" "$LIST"; listfree
   if [ -z "$1" ]; then echo "off $now" > "$SHIFT"; t set -g @hivemux-shift off; fi
   log "off${1:+ $1 $2}: $n Claude(s), $busy on overtime"
   nohup "$0" watch </dev/null >/dev/null 2>&1 &
@@ -130,14 +165,15 @@ on() { # on [<scope>]
   local pane target sid cwd server bee cmd used=" " i n=0 now; now="$(date +%s)"
   [ -n "$1" ] || [ "$(state)" = off ] || [ -s "$LIST" ] || { echo "$(say "이미 출근해 있습니다." "Already at work.")"; return 0; }
   [ -n "$1" ] || { echo "on $now" > "$SHIFT"; t set -g @hivemux-shift on; }
+  listlock
   if [ -f "$LIST" ]; then
-    : > "$LIST.left"
+    local left; left="$(mktemp "$LIST.XXXXXX")"
     while IFS=$'\t' read -r pane target sid cwd server bee; do
       [ -n "$sid" ] && [ "$sid" != - ] || continue
       pane="$(where "$pane" "$target" "$server")" || { log "skip $target: pane gone"; continue; }
       # not this time (clocking in one Claude or one project): it stays home / 이번이 아니다 (Claude 하나나 프로젝트 하나만 출근): 집에 남는다
       in_scope "$pane" "$(t display -p -t "$pane" '#{session_name}')" "$@" || {
-        printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$pane" "$target" "$sid" "$cwd" "$server" "$bee" >> "$LIST.left"; continue; }
+        printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$pane" "$target" "$sid" "$cwd" "$server" "$bee" >> "$left"; continue; }
       [[ "$used" == *" $pane "* ]] && { log "skip $target: $pane taken"; continue; }
       used="$used$pane "
       t set -pu -t "$pane" @claude_offwork
@@ -153,8 +189,9 @@ on() { # on [<scope>]
       "$HM_BIN/hivemux-resume" "$pane" "$sid" "$cwd" "$LOG"
       n=$((n + 1)); log "back $pane -> $sid ($bee)"
     done < "$LIST"
-    if [ -s "$LIST.left" ]; then mv -f "$LIST.left" "$LIST"; else rm -f "$LIST" "$LIST.left"; fi
+    if [ -s "$left" ]; then mv -f "$left" "$LIST"; else rm -f "$LIST" "$left"; fi
   fi
+  listfree
   wake
   echo "$(say "출근했습니다: Claude ${n}개가 같은 대화로 다시 시작합니다." "Clocked in: ${n} Claude(s) back in the same conversations.")"
 }
@@ -164,12 +201,26 @@ on() { # on [<scope>]
 forget() { # forget <scope>
   local pane target sid cwd server bee p
   [ -f "$LIST" ] || return 0
-  : > "$LIST.left"
+  listlock
+  local left; left="$(mktemp "$LIST.XXXXXX")"
   while IFS=$'\t' read -r pane target sid cwd server bee; do
     p="$(where "$pane" "$target" "$server")" && in_scope "$p" "$(t display -p -t "$p" '#{session_name}')" "$@" && continue
-    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$pane" "$target" "$sid" "$cwd" "$server" "$bee" >> "$LIST.left"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$pane" "$target" "$sid" "$cwd" "$server" "$bee" >> "$left"
   done < "$LIST"
-  if [ -s "$LIST.left" ]; then mv -f "$LIST.left" "$LIST"; else rm -f "$LIST" "$LIST.left"; fi
+  if [ -s "$left" ]; then mv -f "$left" "$LIST"; else rm -f "$LIST" "$left"; fi
+  listfree
+}
+
+# A project was renamed: the place kept for a reboot ("<session>:<window>.<pane>") follows it, else a reboot's
+# restore no longer knew it was clocked out (bin/hivemux-panes) / 프로젝트 이름이 바뀌었다: 재부팅용 자리
+# ("<세션>:<창>.<칸>") 가 따라간다. 아니면 재부팅 복원이 퇴근한 것을 몰랐다 (bin/hivemux-panes)
+rename() { # rename <old> <new>
+  [ -f "$LIST" ] || return 0
+  listlock
+  local tmp; tmp="$(mktemp "$LIST.XXXXXX")"
+  awk -v o="$1:" -v n="$2:" 'BEGIN { FS = OFS = "\t" } index($2, o) == 1 { $2 = n substr($2, length(o) + 1) } { print }' "$LIST" > "$tmp" &&
+    mv -f "$tmp" "$LIST" || rm -f "$tmp"
+  listfree
 }
 
 popup() { # popup <off|on> <client> [<scope>]
@@ -215,6 +266,7 @@ case "${1:-}" in
   status) [ -f "$SHIFT" ] && cat "$SHIFT" || echo on ;;
   watch) watch ;;
   forget) [ -n "${2:-}" ] && forget "${@:2}" ;;
+  rename) [ -n "${2:-}" ] && [ -n "${3:-}" ] && rename "$2" "$3" ;;
   --popup) popup "${2:-off}" "${3:-}" "${@:4}" ;;
   --ask) ask "${2:-off}" "${@:3}" ;;
   *) sed -n '6,11p' "$0" >&2; exit 2 ;;

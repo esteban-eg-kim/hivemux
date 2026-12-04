@@ -22,7 +22,7 @@ TMUX = shutil.which("tmux") or "/opt/homebrew/bin/tmux"
 def _is_ko():
     """UI language: HIVEMUX_LANG > tmux @hivemux-lang (set by hivemux setup) > LANG / 화면 언어: HIVEMUX_LANG > tmux @hivemux-lang (hivemux setup 이 정함) > LANG"""
     v = os.environ.get("HIVEMUX_LANG") or subprocess.run([TMUX, "show", "-gqv", "@hivemux-lang"],
-                                                          capture_output=True, text=True).stdout.strip()
+                                                          capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout.strip()
     return (v or os.environ.get("LANG", "")).startswith("ko")
 
 
@@ -41,6 +41,11 @@ if FRAME_LOG:
 # render() 는 몇몇 전역 (스크롤, 버튼 자리) 을 읽고 쓴다. 자기 화면은 주 스레드에서, 쉬는 사이드바 화면은 쓰기
 # 스레드에서 그리니 한 번에 하나만
 RENDER_LOCK = threading.Lock()
+# one writer on the terminal at a time: a notice from the poller thread (notify_changes) written into the middle of
+# a frame broke its escape sequence, and the frame showed stray letters
+# 터미널에는 한 번에 하나만 쓴다: 폴 스레드의 알림 (notify_changes) 이 화면 중간에 끼어 이스케이프를 끊었고, 화면에
+# 엉뚱한 글자가 보였다
+OUT_LOCK = threading.Lock()
 
 # Its code changed (an update, an edit): a sidebar on screen starts again on it, keeping its last frame. Each one
 # read the code when it started or woke, so windows showed old and new sidebars side by side (one that stayed on
@@ -75,7 +80,30 @@ def code_changed():
         return False
     return True
 # a popup of this tmux server is open (bin/hivemux-rename, -open, -settings, hm --ask) / 이 tmux 서버의 팝업이 열려 있다
-PAUSE = "/tmp/hivemux-pause-%d-%s" % (os.getuid(), subprocess.run([TMUX, "display", "-p", "#{pid}"], capture_output=True, text=True).stdout.strip())
+# open popups, one file each named by its opener's pid (bin/hivemux-modal pause_dir) / 열린 팝업. 연 쪽 pid 이름의 파일 하나씩
+PAUSES = "/tmp/hivemux-pauses-%d-%s" % (os.getuid(), subprocess.run([TMUX, "display", "-p", "#{pid}"], capture_output=True, text=True,
+                                                                    stdin=subprocess.DEVNULL).stdout.strip())
+
+
+def paused():
+    """A popup is open: one whose opener is alive (a dead one's mark is taken off)
+    팝업이 열려 있다: 연 프로세스가 살아 있는 것 (죽은 것의 표시는 지운다)"""
+    try:
+        names = os.listdir(PAUSES)
+    except OSError:
+        return False
+    for n in names:
+        try:
+            os.kill(int(n), 0)
+            return True
+        except PermissionError:
+            return True
+        except (ValueError, OSError):
+            try:
+                os.remove(os.path.join(PAUSES, n))
+            except OSError:
+                pass
+    return False
 ORDER_FILE = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "hivemux", "session-order")
 GRIP = f"/tmp/hivemux-grip-{os.getuid()}"     # grip is being dragged (created by bin/hivemux-border) / 핸들을 끄는 중 (bin/hivemux-border 가 만든다)
 
@@ -165,7 +193,9 @@ def fit(s, w):
 
 
 def tmux(*a):
-    out = subprocess.run([TMUX, *a], capture_output=True, text=True).stdout
+    # never the pane's terminal as its stdin: a tmux child reading it could take a click's bytes from the sidebar
+    # 칸의 터미널을 stdin 으로 주지 않는다: 그것을 읽는 tmux 자식이 사이드바의 클릭 바이트를 가져갈 수 있다
+    out = subprocess.run([TMUX, *a], capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout
     # some tmux versions (3.4) print a control character in a format as an escape ("\037"): put it back
     # 어떤 tmux (3.4) 는 형식 안의 제어 문자를 이스케이프("\037")로 내보낸다: 되돌린다
     return out.replace("\\037", "\x1f") if any("\x1f" in x for x in a) else out
@@ -234,7 +264,7 @@ LOGO_BARS = [(90, 169, 255), (245, 165, 36), (62, 207, 142)]   # the logo's bars
 # 테마 (@hivemux-theme, 설정. 사이드바가 시작할 때 읽는다). graphite: 회색 판, 색은 상태에만.
 # prism: 같은 배치에 예전 색: 프로젝트마다 제 색의 판, 더 밝은 상태 색
 THEME = os.environ.get("HIVEMUX_THEME") or subprocess.run([TMUX, "show", "-gqv", "@hivemux-theme"],
-                                                          capture_output=True, text=True).stdout.strip() or "graphite"
+                                                          capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout.strip() or "graphite"
 # project colours (fixed by a hash of the name), prism only / 프로젝트 색 (이름 해시로 고정), prism 에서만
 PROJECT_HUES = [(167, 139, 250), (244, 114, 182), (45, 212, 191), (251, 146, 60),
                 (96, 165, 250), (163, 230, 53), (250, 204, 21), (232, 121, 249)]
@@ -1471,6 +1501,32 @@ BUSY_RE = re.compile(r"(?i)\besc to interrupt\b")  # footer while Claude is work
 SPIN_RE = re.compile(r"(?i)^\s*[^\s\w❯⏺⎿│>]\s+\w[^…]*…\s*\((\d|esc\b)")
 
 
+SCAN_STALE = 12     # seconds without a word from the scanning sidebar before another takes over / 다른 사이드바가 넘겨받기까지 초
+
+
+def scanner(now):
+    """This sidebar is the one that reads Claudes' screens (clear_answered, clear_interrupted, background shells):
+    one for the server, not one per window. Every sidebar read every waiting and working pane's screen and ran ps
+    each poll (ten windows, ten times the work), and two could see a dialog differently and set states over each
+    other. The scanner says it is alive on @hivemux-scanner ("<pane> <epoch>") each poll; one gone quiet (closed,
+    stopped, or its window long hidden) is taken over by the next to poll
+    화면을 읽는 사이드바가 이것인지 (clear_answered, clear_interrupted, 배경 셸): 창마다가 아니라 서버에 하나. 전에는
+    사이드바마다 기다리고 일하는 모든 칸의 화면을 읽고 폴마다 ps 를 돌렸고 (창 열 개면 열 배), 둘이 대화창을 다르게
+    보고 서로 상태를 덮어썼다. 읽는 쪽은 폴마다 @hivemux-scanner ("<칸> <epoch>") 에 살아 있다고 적는다. 조용해진
+    것은 (닫힘, 멈춤, 창이 오래 숨음) 다음에 폴하는 사이드바가 넘겨받는다"""
+    if not ME:
+        return True
+    cur = tmux("show", "-gqv", "@hivemux-scanner").split()
+    try:
+        held = len(cur) == 2 and cur[0] != ME and now - float(cur[1]) < SCAN_STALE
+    except ValueError:
+        held = False
+    if held:
+        return False
+    tmux("set", "-g", "@hivemux-scanner", f"{ME} {int(now)}")
+    return True
+
+
 def clear_answered(items, waits, now):
     """Claude sends no hook between "user answered the approval" and "tool finished", so a long
     tool kept showing "input needed". While a pane waits, look for the dialog footer
@@ -1617,7 +1673,7 @@ def bg_shells(items):
     kids, cpu = {}, {}
     # comm last but one: a name with spaces (an app's helper) only spoils args, not used for those
     # comm 은 끝에서 둘째: 이름에 띄어쓰기가 있으면 (앱의 도우미) args 만 틀어지고, 그것은 쓰지 않는다
-    for ln in subprocess.run(["ps", "-ax", "-o", "pid=,ppid=,time=,comm=,args="], capture_output=True, text=True, errors="replace").stdout.splitlines():
+    for ln in subprocess.run(["ps", "-ax", "-o", "pid=,ppid=,time=,comm=,args="], capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL).stdout.splitlines():
         f = ln.split(None, 4)
         if len(f) >= 4:
             kids.setdefault(f[1], []).append((f[0], f[3], f[4] if len(f) > 4 else ""))
@@ -1818,8 +1874,9 @@ def notify_changes(items, seen, sent, now, emit):
             body += f" · {what[:40]}{'…' if len(what) > 40 else ''}" if what else ""
         osc = "\x1b]777;notify;%s;%s\x07" % (clean(task_name(p)), clean(body))
         # tmux passthrough: ESC doubled inside / tmux 패스스루: 안의 ESC 는 두 번
-        sys.stdout.write("\x1bPtmux;" + osc.replace("\x1b", "\x1b\x1b") + "\x1b\\")
-        sys.stdout.flush()
+        with OUT_LOCK:
+            sys.stdout.write("\x1bPtmux;" + osc.replace("\x1b", "\x1b\x1b") + "\x1b\\")
+            sys.stdout.flush()
 
 
 def write_all(tty, data, limit=0.5):
@@ -1913,6 +1970,11 @@ def paint_resting(painted, scroll):
             frame = "\x1b[H" + "\r\n".join(lines)
         painted[pid] = size, lines, sig, now
         if not frame:
+            continue
+        # woken since the snapshot (its window came on screen): it draws itself now, and this older frame went over
+        # its first one / 스냅숏 뒤에 깨어남 (창이 화면에 나옴): 이제 스스로 그린다. 이 낡은 화면이 그 첫 화면을 덮었다
+        if tmux("show", "-pqv", "-t", pid, "@hivemux-rest").strip() != "1":
+            painted.pop(pid, None)
             continue
         if not write_all(p["pane_tty"], (frame + "\x1b[0m\x1b[H").encode()):
             painted.pop(pid, None)         # draw it whole next time / 다음에 통째로 그린다
@@ -2021,7 +2083,7 @@ def main():
         # @hivemux-fps: animation frames per second (default 15) / @hivemux-fps: 초당 애니메이션 프레임 (기본 15)
         got["tick"] = 1 / max(2, min(30, int(fps))) if fps.isdigit() else 1 / 15
         snap = got["snap"]
-        if snap[2]:
+        if snap[2] and scanner(nowf):
             clear_answered(snap[0], waits, nowf)
             clear_interrupted(snap[0], runs, nowf)
             clear_quit(quits)
@@ -2124,7 +2186,7 @@ def main():
             items, current, visible, cur_sess, sessions, homes = snap
             # a popup is open: do not draw (but always draw the first frame)
             # 팝업이 열려 있음: 그리지 않는다 (첫 화면은 그린다)
-            if os.path.exists(PAUSE) and prev is not None:
+            if prev is not None and paused():
                 r, _, _ = select.select([fd, WAKE_R], [], [], 0.2)
                 for f in r:
                     try:
@@ -2216,8 +2278,9 @@ def main():
                 else:
                     frame = "".join(f"\x1b[{i + 1};1H{ln}" for i, ln in enumerate(lines) if i >= len(prev) or prev[i] != ln)
                 if frame:
-                    out.write(frame + "\x1b[0m" + (motion.frame(NOW_T) if animating else ""))
-                    out.flush()
+                    with OUT_LOCK:
+                        out.write(frame + "\x1b[0m" + (motion.frame(NOW_T) if animating else ""))
+                        out.flush()
                     if FRAME_LOG:
                         with open(FRAME_LOG, "a") as dbg:
                             dbg.write(f"{time.time():.4f} {len(frame)}\n")
@@ -2273,7 +2336,10 @@ def main():
             if fd not in r:
                 continue
             last_poll = 0  # re-read right after a click or key / 클릭/키 입력 뒤에는 바로 새로 읽는다
-            chunk = os.read(fd, 1024).decode(errors="ignore")
+            try:
+                chunk = os.read(fd, 1024).decode(errors="ignore")
+            except BlockingIOError:     # ready, then gone (read elsewhere) / 준비됐다가 사라짐 (다른 곳이 읽음)
+                continue
             if os.environ.get("HIVEMUX_DEBUG_INPUT"):   # debug: log raw input / 디버그: 받은 입력 기록
                 with open(os.environ["HIVEMUX_DEBUG_INPUT"], "a") as dbg:
                     dbg.write(f"{time.time():.3f} {ME} {chunk!r}\n")
@@ -2351,10 +2417,13 @@ def main():
                         pid = d["src"]
                         # Double click: the first click may switch sessions, so remember it in a tmux global option
                         # 더블클릭: 첫 클릭이 다른 세션으로 이동시키므로 기록은 tmux 전역 옵션에 둔다
+                        # with the screen that clicked: two screens clicking the same card made a rename
+                        # 누른 화면과 함께: 두 화면이 같은 카드를 누르면 이름 바꾸기가 됐다
+                        who = tmux("display", "-p", "-t", ME, "#{client_name}").strip()
                         last = tmux("show", "-gqv", "@hivemux-lastclick").split()
                         t = time.time()
-                        tmux("set", "-g", "@hivemux-lastclick", f"{pid} {t:.3f}")
-                        if len(last) == 2 and last[0] == pid and t - float(last[1]) < 0.45:
+                        tmux("set", "-g", "@hivemux-lastclick", f"{pid} {t:.3f} {who}")
+                        if (len(last) == 3 and last[0] == pid and last[2] == who and t - float(last[1]) < 0.45):
                             tmux("set", "-gu", "@hivemux-lastclick")
                             rename(pid)
                         else:
@@ -2394,11 +2463,14 @@ def main():
                     released = not tp and not hp
                 # right press: nothing yet, the menu opens on release (above)
                 # 오른쪽 누름: 아직 아무것도 하지 않는다. 메뉴는 뗄 때 연다 (위)
-            # A click moves tmux focus to the sidebar; give it back to this window's work pane
-            # 클릭하면 tmux가 초점을 사이드바로 옮긴다. 이 창의 작업 칸으로 돌려놓는다
+            # A left click no longer moves the focus here (share/hivemux.tmux MouseDown1Pane); a right click does,
+            # for the menu's keys. When the focus is here with no menu, give it back to this window's work pane;
+            # only then, so a card's goto() to a pane in this window is not undone
             # (otherwise the sidebar is saved/restored as active and the window gets named Python)
-            # (안 그러면 초점이 사이드바에 남은 채 저장/복원되고 창 이름도 Python이 된다)
-            if released and current:
+            # 왼쪽 클릭은 이제 초점을 여기로 옮기지 않는다 (share/hivemux.tmux MouseDown1Pane). 오른쪽 클릭은 메뉴 키를
+            # 받으려 옮긴다. 메뉴 없이 초점이 여기 있으면 이 창의 작업 칸으로 돌려놓는다. 그때만: 카드의 goto() 가
+            # 이 창의 다른 칸으로 옮긴 것을 되돌리지 않게 (안 그러면 초점이 사이드바에 남은 채 저장/복원되고 창 이름도 Python)
+            if released and current and not MENU and tmux("display", "-p", "-t", ME, "#{pane_active}").strip() == "1":
                 tmux("select-pane", "-t", current)
             rest = re.sub(r"\x1b\[<\d+;\d+;\d+[Mm]", "", buf)
             buf = ""

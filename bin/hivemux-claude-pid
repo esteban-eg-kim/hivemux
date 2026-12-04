@@ -1,0 +1,53 @@
+#!/bin/bash
+# The Claude process running in a pane, for the scripts that stop or restart it (bin/hivemux-claude-update,
+# bin/hivemux-shift, bin/hivemux-close-claude, bin/hivemux-rename). Sourced by them; run alone it prints it.
+# 칸에서 도는 Claude 프로세스. 그것을 끄거나 다시 띄우는 스크립트가 쓴다 (bin/hivemux-claude-update,
+# bin/hivemux-shift, bin/hivemux-close-claude, bin/hivemux-rename). 그들이 source 한다. 혼자 실행하면 pid 를 찍는다.
+#   hivemux-claude-pid <pane>      the pid, or nothing (exit 1) / pid, 없으면 아무것도 (exit 1)
+#
+# Claude's SessionStart hook (bin/hivemux-hook) writes the pid of the Claude that ran it on the pane, with its start
+# time (@claude_pid "<pid> <start>"): the pid is used only while that very process lives. The pane's session id
+# (@claude_session) outlives a crash, and the old guess (the first `claude` or `node` under the pane's shell) took a
+# dev server started there afterwards (`node server.js`) for Claude: it was stopped and `claude --resume` typed over it.
+# For a Claude started before the hook wrote this, only a `claude` under the shell, or a `node` running Claude Code.
+# Claude 의 SessionStart 훅 (bin/hivemux-hook) 이 훅을 돌린 Claude 의 pid 를 시작 시각과 함께 칸에 적는다
+# (@claude_pid "<pid> <시작 시각>"): 바로 그 프로세스가 살아 있는 동안만 그 pid 를 쓴다. 칸의 세션 id
+# (@claude_session) 는 Claude 가 죽어도 남아서, 예전의 짐작 (칸 셸 아래 첫 `claude` 나 `node`) 은 그 뒤 거기서 띄운
+# 개발 서버 (`node server.js`) 를 Claude 로 알았다: 그것을 끄고 그 위에 `claude --resume` 을 쳤다.
+# 훅이 이것을 적기 전에 시작한 Claude 는 셸 아래 `claude`, 또는 Claude Code 를 돌리는 `node` 만.
+
+# When a process started, the same text whatever the locale ("" = gone) / 프로세스가 시작한 시각, 로캘과 상관없이 같은 글 ("" = 없음)
+hivemux_proc_start() {
+  LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | awk '{ $1 = $1; print }'
+}
+
+# hivemux_claude_pid <pane>
+hivemux_claude_pid() {
+  local tm="${TMUX_BIN:-tmux}" shell rec pid at comm args
+  shell="$("$tm" display -p -t "$1" '#{pane_pid}' 2>/dev/null)"
+  rec="$("$tm" show -pqv -t "$1" @claude_pid 2>/dev/null)"
+  pid="${rec%% *}"; at="${rec#* }"
+  if [[ "$pid" =~ ^[0-9]+$ ]] && [ "$at" != "$rec" ] && [ "$(hivemux_proc_start "$pid")" = "$at" ]; then
+    echo "$pid"; return 0
+  fi
+  [[ "$shell" =~ ^[0-9]+$ ]] || return 1
+  # not recorded, or that Claude is gone: a Claude under the shell, never any other program
+  # 적힌 것이 없거나 그 Claude 가 없다: 셸 아래의 Claude 만, 다른 프로그램은 아니다
+  while read -r pid comm; do
+    case "${comm##*/}" in
+      claude) echo "$pid"; return 0 ;;
+      node)
+        # an npm install runs as node <prefix>/bin/claude or node …/@anthropic-ai/claude-code/cli.js
+        # npm 설치는 node <prefix>/bin/claude 나 node …/@anthropic-ai/claude-code/cli.js 로 돈다
+        # (its script: the first word after node that is not an option / 그 스크립트: node 뒤 옵션 아닌 첫 낱말)
+        args="$(ps -o args= -p "$pid" 2>/dev/null | awk '{ for (i = 2; i <= NF; i++) if ($i !~ /^-/) { print $i; exit } }')"
+        if [ "${args##*/}" = claude ] || [[ "$args" == */@anthropic-ai/claude-code/* ]]; then echo "$pid"; return 0; fi ;;
+    esac
+  done < <(ps -ax -o ppid=,pid=,comm= 2>/dev/null | awk -v p="$shell" '$1 == p { sub(/^ *[0-9]+ +/, ""); print }')
+  return 1
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  TMUX_BIN="${TMUX_BIN:-$(command -v tmux || echo /opt/homebrew/bin/tmux)}"
+  hivemux_claude_pid "$1"
+fi
