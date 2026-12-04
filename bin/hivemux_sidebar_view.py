@@ -11,6 +11,7 @@ bin/hivemux-sidebar 가 각 창 왼쪽 칸에서 실행한다.
   클릭하거나 1-9 를 누르면 이동, 더블/오른쪽 클릭은 이름 바꾸기, q 나 Esc 는 원래 칸으로
 """
 import errno, functools, os, queue, re, shlex, socket, select, shutil, signal, subprocess, sys, termios, threading, time, tty, unicodedata
+import hivemux_i18n          # the screen's language, one place for every helper / 화면 언어, 모든 도우미가 한곳에서
 
 # Ignore the redraw signal (SIGUSR1) first, so it cannot kill us before the handler is installed
 # 바로 다시 그리기 신호(SIGUSR1)를 처리기 등록 전에 받아도 종료되지 않게 먼저 무시한다
@@ -19,18 +20,18 @@ signal.signal(signal.SIGUSR1, signal.SIG_IGN)
 TMUX = shutil.which("tmux") or "/opt/homebrew/bin/tmux"
 
 
-def _is_ko():
-    """UI language: HIVEMUX_LANG > tmux @hivemux-lang (set by hivemux setup) > LANG / 화면 언어: HIVEMUX_LANG > tmux @hivemux-lang (hivemux setup 이 정함) > LANG"""
+def _lang():
+    """UI language: HIVEMUX_LANG > tmux @hivemux-lang (share/hivemux.tmux) > LANG / 화면 언어: HIVEMUX_LANG > tmux @hivemux-lang (share/hivemux.tmux) > LANG"""
     v = os.environ.get("HIVEMUX_LANG") or subprocess.run([TMUX, "show", "-gqv", "@hivemux-lang"],
                                                           capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout.strip()
-    return (v or os.environ.get("LANG", "")).startswith("ko")
+    return hivemux_i18n.norm(v)
 
 
-KO = _is_ko()
+LANG = _lang()
 
 
 def tr(ko, en):
-    return ko if KO else en
+    return hivemux_i18n.tr(ko, en, LANG)
 ME = os.environ.get("TMUX_PANE", "")
 FRAME_LOG = os.environ.get("HIVEMUX_DEBUG_FRAMES", "")
 if FRAME_LOG:

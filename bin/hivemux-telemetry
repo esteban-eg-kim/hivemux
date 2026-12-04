@@ -31,6 +31,7 @@ notice line).
 환경에 있어도). 안내가 한 번 보이기 전에는 아무것도 보내지 않는다 (hivemux setup, 또는 사이드바 안내 줄).
 """
 import datetime, json, os, platform, re, shutil, subprocess, sys, time, urllib.parse, urllib.request, uuid
+import hivemux_i18n          # the screen's language, one place for every helper / 화면 언어, 모든 도우미가 한곳에서
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 DATA = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "hivemux")
@@ -71,7 +72,7 @@ def tmux(*a):
 
 def tr(ko, en):
     v = os.environ.get("HIVEMUX_LANG") or tmux("show", "-gqv", "@hivemux-lang").strip()
-    return ko if (v or os.environ.get("LANG", "")).startswith("ko") else en
+    return hivemux_i18n.tr(ko, en, hivemux_i18n.norm(v))
 
 
 def env_off():
@@ -192,7 +193,7 @@ def tick():
         return
     try:
         write(TRIED, today)
-        lang = "ko" if tr("ko", "en") == "ko" else "en"
+        lang = hivemux_i18n.norm(os.environ.get("HIVEMUX_LANG") or tmux("show", "-gqv", "@hivemux-lang").strip())
         batch = [event("hivemux_daily", {"version": version(), "os": os_name(), "arch": platform.machine(),
                                          "install": install_kind(), "lang": lang})]
         counts = counted() if usage_on() else {}

@@ -14,7 +14,12 @@
 #
 #   hivemux-paste <client> <pane>
 client="$1" pane="$2"
-ko() { [[ "$(tmux show -gqv @hivemux-lang)" == ko* ]] || { [ -z "$(tmux show -gqv @hivemux-lang)" ] && [[ "$LANG" == ko* ]]; }; }
+HM_BIN="$(cd "$(dirname "$(realpath "$0" 2>/dev/null || echo "$0")")" && pwd)"
+TMUX_BIN="$(command -v tmux || echo /opt/homebrew/bin/tmux)"
+# UI language: HIVEMUX_LANG > tmux @hivemux-lang (share/hivemux.tmux: Settings, or the Mac's language) > LANG
+# 화면 언어: HIVEMUX_LANG > tmux @hivemux-lang (share/hivemux.tmux: 설정, 또는 Mac 의 언어) > LANG
+say() { local v="${HIVEMUX_LANG:-$("$TMUX_BIN" show -gqv @hivemux-lang 2>/dev/null)}"; v="${v:-${LC_ALL:-$LANG}}"
+  case "$v" in ko*) printf '%s' "$1" ;; en*|C|C.*|POSIX|"") printf '%s' "$2" ;; *) python3 "$HM_BIN/hivemux_i18n.py" tr "$v" "$2" 2>/dev/null || printf '%s' "$2" ;; esac; }
 
 mac="$(tmux show -gqv @hivemux-remote-from | awk -v c="$client" '$1 == c { print $2; exit }')"
 seen="$(tmux show -gqv "@hivemux-seen-$mac" 2>/dev/null)"
@@ -35,8 +40,5 @@ done
 # no answer (an older hivemux there): a plain Ctrl+V / 대답이 없음 (거기 hivemux 가 예전 것): 그냥 Ctrl+V
 tmux set -gu "@hivemux-paste-$mac"
 tmux send-keys -t "$pane" C-v
-if ko; then
-  tmux display-message -c "$client" "$mac 에서 이미지나 파일을 가져오지 못했습니다. 그 컴퓨터의 hivemux 를 업데이트하세요"
-else
-  tmux display-message -c "$client" "Could not get the image or files from $mac. Update hivemux there"
-fi
+tmux display-message -c "$client" "$(say "$mac 에서 이미지나 파일을 가져오지 못했습니다. 그 컴퓨터의 hivemux 를 업데이트하세요" \
+  "Could not get the image or files from $mac. Update hivemux there")"

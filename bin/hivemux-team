@@ -55,6 +55,7 @@ the name the others message it by. After a reboot or an update hivemux resumes i
 `claude --resume` 만으로는 옵션이 빠지기 때문이다.
 """
 import json, os, re, shlex, shutil, subprocess, sys, time
+import hivemux_i18n          # the screen's language, one place for every helper / 화면 언어, 모든 도우미가 한곳에서
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import hivemux_usage        # token usage index, kept after transcripts are deleted / 기록이 지워져도 남는 토큰 사용량 색인
 from hivemux_type import PASTED_RE, mark_typed, was_typed, prompt_free, type_in, wait_free   # one way to type into a Claude / Claude 에 치는 단 하나의 길
@@ -190,12 +191,12 @@ def lang():
     # asked many times while one page is built: tmux once every few seconds is enough / 화면 하나 만드는 동안 여러 번 묻는다: 몇 초에 한 번이면 된다
     if time.time() - _LANG[0] > 3:
         v = os.environ.get("HIVEMUX_LANG") or tmux("show", "-gqv", "@hivemux-lang").strip()
-        _LANG[:] = [time.time(), "ko" if (v or os.environ.get("LANG", "")).startswith("ko") else "en"]
+        _LANG[:] = [time.time(), hivemux_i18n.norm(v)]
     return _LANG[1]
 
 
 def tr(ko, en):
-    return ko if lang() == "ko" else en
+    return hivemux_i18n.tr(ko, en, lang())
 
 
 def ai(ko, en):
@@ -212,16 +213,32 @@ LANG_NAMES = {"ko": "Korean", "ja": "Japanese", "zh": "Chinese", "en": "English"
 
 
 def talk_lang():
-    """The user's language by name: hivemux's setting, else the system's locale (the screen has only Korean and
-    English, so a Japanese user's screen is English while LANG says ja); "" when unknown
-    사용자의 언어 이름: hivemux 설정, 아니면 시스템 로캘 (화면은 한국어와 영어뿐이라 일본어 사용자의 화면은 영어지만
-    LANG 은 ja 다). 모르면 """""
-    for v in (os.environ.get("HIVEMUX_LANG"), tmux("show", "-gqv", "@hivemux-lang").strip(),
+    """The user's language by name: HIVEMUX_LANG, else the one chosen in Settings, else the Mac's first preferred
+    language (any language, though the screen has only a few), else the locale; "" when unknown
+    사용자의 언어 이름: HIVEMUX_LANG, 없으면 설정에서 고른 것, 없으면 Mac 의 첫 번째 언어 (화면에 없는 언어여도),
+    없으면 로캘. 모르면 """""
+    chosen = ""
+    try:
+        with open(os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "hivemux", "lang")) as f:
+            chosen = f.read().strip()
+    except OSError:
+        pass
+    for v in (os.environ.get("HIVEMUX_LANG"), "" if chosen == "auto" else chosen, mac_language(),
               os.environ.get("LC_ALL"), os.environ.get("LC_MESSAGES"), os.environ.get("LANG")):
         name = LANG_NAMES.get((v or "")[:2].lower())
-        if name and (name != "English" or v is not None and v == os.environ.get("LANG")):
+        if name:
             return name
     return ""
+
+
+_MAC_LANG = []
+
+
+def mac_language():
+    """The Mac's first preferred language, asked once / Mac 의 첫 번째 언어, 한 번만 묻는다"""
+    if not _MAC_LANG:
+        _MAC_LANG.append(hivemux_i18n.mac_language())
+    return _MAC_LANG[0]
 
 
 def talk_line():
@@ -683,7 +700,7 @@ def uses(role, prov):
 
 def label(obj, key="name"):
     """The Korean or English field (name / name_en) / 한국어 또는 영어 칸"""
-    return (lang() == "en" and obj.get(key + "_en")) or obj.get(key) or obj.get("id", "")
+    return (lang() != "ko" and obj.get(key + "_en")) or obj.get(key) or obj.get("id", "")
 
 
 def templates():
@@ -865,11 +882,11 @@ def restart_changed(folder, rids):
 
 
 def role_text(team, role):
-    """The role's own prompt file, in English when there is one and the screen is English
-    역할 지시문 파일. 화면이 영어이고 영어 파일이 있으면 그것"""
+    """The role's own prompt file, in English when there is one and the screen is not Korean
+    역할 지시문 파일. 화면이 한국어가 아니고 영어 파일이 있으면 그것"""
     path = os.path.join(team["folder"], role["prompt"])
     en = re.sub(r"\.md$", ".en.md", path)
-    if lang() == "en" and os.path.isfile(en):
+    if lang() != "ko" and os.path.isfile(en):
         path = en
     try:
         with open(path, encoding="utf-8") as f:
@@ -1208,7 +1225,7 @@ def status(session):
                      "flow": team.get("flow") or [r["id"] for r in team["role"]], "diet": team["diet"], "roles": roles,
                      "handoffs": handoffs(folder, team), "skipped": team["skipped"],
                      "questions": open_questions(folder, team), "board": board_of(folder), "watches": watch_brief(folder),
-                     "starters": (lang() == "en" and team.get("starters_en")) or team.get("starters") or []}}
+                     "starters": (lang() != "ko" and team.get("starters_en")) or team.get("starters") or []}}
 
 
 # the notes' first two sections by their headings; older notes named them a little differently ("## 지금 (12-03 14:30)",
@@ -1384,11 +1401,11 @@ def _write(folder, raw):
 
 
 def prompt_path(folder, role):
-    """The prompt file the editor shows and writes: the English one on an English screen when there is one
-    편집 화면이 보이고 쓰는 지시문 파일: 영어 화면이고 영어 파일이 있으면 그것"""
+    """The prompt file the editor shows and writes: the English one on a screen not in Korean, when there is one
+    편집 화면이 보이고 쓰는 지시문 파일: 화면이 한국어가 아니고 영어 파일이 있으면 그것"""
     base = os.path.join(team_dir(folder), role.get("prompt") or f"roles/{role['id']}.md")
     en = re.sub(r"\.md$", ".en.md", base)
-    return en if lang() == "en" and os.path.isfile(en) else base
+    return en if lang() != "ko" and os.path.isfile(en) else base
 
 
 def set_mode(session, mode):
@@ -1408,7 +1425,7 @@ def set_role(session, rid, fields, prompt=None):
         r = next((x for x in roles if x.get("id") == rid), None)
         if r is None:
             raise KeyError(rid)
-        en = lang() == "en"
+        en = lang() != "ko"
         for k, v in (fields or {}).items():
             if k == "name" and str(v).strip():
                 r["name_en" if en and "name_en" in r else "name"] = str(v).strip()[:40]
@@ -1839,6 +1856,8 @@ def assist(session, messages, mode="team"):
     guide = ASSIST_GUIDE["ko" if ko else "en"]
     if one:       # its principles, then how to answer about one role / 원칙은 그대로, 답하는 법은 역할 하나에 맞게
         guide = guide.split("\n\n답하는 법:" if ko else "\n\nHow to answer:")[0] + "\n\n" + ROLE_GUIDE["ko" if ko else "en"]
+    if lang() not in ("ko", "en"):    # a guide only in Korean and English: say which language to answer in / 안내는 한국어와 영어뿐: 답할 언어를 알린다
+        guide += f"\n\nThe user's language is {LANG_NAMES.get(lang(), lang())}: answer, and write names, descriptions and prompts, in it."
     talk = "\n\n".join(f"{('사용자' if ko else 'User') if m.get('role') == 'user' else ('도우미' if ko else 'Assistant')}: {str(m.get('text', ''))[:4000]}"
                        for m in messages[-12:] if isinstance(m, dict))
     prov = provider()

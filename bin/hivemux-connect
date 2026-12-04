@@ -29,7 +29,8 @@ PATH="$(printf '%s' "/opt/homebrew/bin:/usr/local/bin:$PATH" | awk -v RS=: '$0 !
 export PATH
 case "${LC_ALL:-${LC_CTYPE:-$LANG}}" in *[Uu][Tt][Ff]-8*|*[Uu][Tt][Ff]8*) ;; *) export LANG=en_US.UTF-8; unset LC_ALL LC_CTYPE ;; esac
 TMUX_BIN="$(command -v tmux || echo /opt/homebrew/bin/tmux)"
-say() { local v="${HIVEMUX_LANG:-$("$TMUX_BIN" show -gqv @hivemux-lang 2>/dev/null)}"; if [[ "${v:-$LANG}" == ko* ]]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
+say() { local v="${HIVEMUX_LANG:-$("$TMUX_BIN" show -gqv @hivemux-lang 2>/dev/null)}"; v="${v:-${LC_ALL:-$LANG}}"
+  case "$v" in ko*) printf '%s' "$1" ;; en*|C|C.*|POSIX|"") printf '%s' "$2" ;; *) python3 "$HM_BIN/hivemux_i18n.py" tr "$v" "$2" 2>/dev/null || printf '%s' "$2" ;; esac; }
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}/hivemux"
 HOSTS="$DATA/remote-hosts"; LAST="$DATA/remote-last"
 # a silent connection (Wi-Fi off on either Mac) counts as lost after ~7 s, not ~37 s: until then the

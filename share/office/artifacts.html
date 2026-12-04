@@ -110,12 +110,13 @@ main { max-width: 1440px; margin: 0 auto; padding: 22px 28px 40px; }
   <div class="list" id="list" aria-live="polite"><div class="empty" data-t="대화 기록을 읽는 중입니다…|Reading the transcripts…"></div></div>
 </div></main>
 <div id="toast" role="status" hidden></div>
+<script src="/i18n.js"></script>
 <script>
 'use strict';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 let L = 'ko', D = null, ACC = '', PROJ = '', KIND = '';
-const tr = (ko, en) => L === 'ko' ? ko : en;
+const tr = (ko, en) => hmTr(L, ko, en);   // other languages: share/office/i18n.js / 다른 언어: share/office/i18n.js
 
 function texts() {
   document.documentElement.lang = L;
@@ -245,6 +246,7 @@ $('#list').addEventListener('click', async e => {
   }
 });
 texts();
+addEventListener('hm-lang', () => { texts(); if (D) draw(); });   // a language's table came in / 언어 표가 왔다
 load();
 // the list again when the window comes back to the front / 창이 다시 앞에 오면 목록을 다시
 document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });

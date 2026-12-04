@@ -521,6 +521,7 @@ td { padding: 8px 12px; border-bottom: 1px solid var(--line2); }
   <div class="aichips" id="aichips"></div>
   <form class="aiform" id="aiform"><textarea id="aiinput" rows="1"></textarea><button class="btn primary" id="aisend" type="submit"></button></form>
 </aside>
+<script src="/i18n.js"></script>
 <script>
 'use strict';
 const $ = s => document.querySelector(s);
@@ -528,13 +529,14 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 let D = null;                       // /team/state
 let R = null;                       // /team/report, the day on the report tab / 리포트 탭의 하루
 let L = 'ko';
-const tr = (ko, en) => L === 'ko' ? ko : en;
+const tr = (ko, en) => hmTr(L, ko, en);   // other languages: share/office/i18n.js / 다른 언어: share/office/i18n.js
 
 // the screen's language as last seen, so the tabs never show up blank while the data loads
 // 지난번 화면 언어. 자료를 받는 동안 탭 글자가 비지 않게
 try { L = localStorage.getItem('hivemux-lang') || L; } catch (e) { /* private window / 사생활 보호 창 */ }
 const words = () => document.querySelectorAll('[data-t]').forEach(el => { const [ko, en] = el.dataset.t.split('|'); el.textContent = tr(ko, en); });
 words();
+addEventListener('hm-lang', () => { if (D) render(); else words(); });   // a language's table came in / 언어 표가 왔다
 const FULL = {};                     // role -> its last final preview / 역할 -> 마지막 최종 미리보기
 const TABS = ['progress', 'board', 'setup', 'report'];
 const q0 = new URLSearchParams(location.search);
@@ -1538,7 +1540,8 @@ function drawReport() {
   const top = roles.slice().sort((a, b) => b.work - a.work)[0];
   const dd = R.diets.length ? Math.round(R.diets.reduce((a, d) => a + d.before, 0) / R.diets.length / 1000) + 'K → ' + Math.round(R.diets.reduce((a, d) => a + d.after, 0) / R.diets.length / 1000) + 'K' : '';
   const date = new Date(R.date + 'T12:00:00');
-  const title = L === 'ko' ? `${date.getMonth() + 1}월 ${date.getDate()}일 (${'일월화수목금토'[date.getDay()]})` : date.toDateString();
+  const title = L === 'ko' ? `${date.getMonth() + 1}월 ${date.getDate()}일 (${'일월화수목금토'[date.getDay()]})` : L === 'en' ? date.toDateString()
+    : date.toLocaleDateString(L, { month: 'long', day: 'numeric', weekday: 'short' });
   // the time axis: whole hours around the day's work / 시간 축: 그날 일한 시간을 감싸는 정시
   // a short day gets finer ticks (10 or 30 minutes) / 짧은 날은 눈금을 촘촘히 (10분이나 30분)
   const raw = Math.max(R.end - R.start, 1800), vis = raw / S.zoom, step = vis <= 1200 ? 300 : vis <= 3600 ? 600 : vis <= 3 * 3600 ? 1800 : 3600;

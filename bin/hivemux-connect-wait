@@ -12,22 +12,23 @@ first, then waits. Exit 0: connect now (time is up or Enter); 1: stop (Ctrl+C, E
 끝 코드 0: 지금 연결 (시간이 됨 또는 Enter), 1: 그만 (Ctrl+C, Esc, q).
 """
 import os, select, shutil, subprocess, sys, termios, time, tty, unicodedata
+import hivemux_i18n          # the screen's language, one place for every helper / 화면 언어, 모든 도우미가 한곳에서
 
 TMUX = shutil.which("tmux") or "/opt/homebrew/bin/tmux"
 
 
-def _is_ko():
-    """UI language: HIVEMUX_LANG > tmux @hivemux-lang (set by hivemux setup) > LANG / 화면 언어: HIVEMUX_LANG > tmux @hivemux-lang (hivemux setup 이 정함) > LANG"""
+def _lang():
+    """UI language: HIVEMUX_LANG > tmux @hivemux-lang (share/hivemux.tmux) > LANG / 화면 언어: HIVEMUX_LANG > tmux @hivemux-lang (share/hivemux.tmux) > LANG"""
     v = os.environ.get("HIVEMUX_LANG") or subprocess.run([TMUX, "show", "-gqv", "@hivemux-lang"],
                                                           capture_output=True, text=True).stdout.strip()
-    return (v or os.environ.get("LANG", "")).startswith("ko")
+    return hivemux_i18n.norm(v)
 
 
-KO = _is_ko()
+LANG = _lang()
 
 
 def tr(ko, en):
-    return ko if KO else en
+    return hivemux_i18n.tr(ko, en, LANG)
 
 
 TEXT, T2, T3 = (230, 233, 239), (154, 163, 178), (98, 106, 120)

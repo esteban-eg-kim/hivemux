@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Japanese: hivemux's screens (sidebar, popups, messages, the bee office, the team page, the band under Claude) now
+  come in 日本語 too. The language follows the Mac's own language by default (Settings → Language → Auto); before,
+  it was English unless the shell's locale was Korean, and `hivemux setup` fixed it at install time. Picking a
+  language in Settings or `hivemux setup --lang=…` keeps it. Each language beyond English and Korean is one file,
+  `share/lang/<code>.json`, keyed by the English text (`packaging/i18n-keys.py` lists what a file still lacks).
+  A role speaks to you in the Mac's language even when the screen has no file for it.
 - Renaming a project now carries everything kept by its name: its own account and fallback, whether it is hidden
   from the Claude app, and its Claudes clocked out by themselves (before, a renamed project ran on the account for
   all projects, showed in the Claude app again, and a reboot resumed a Claude that was clocked out). Its place in

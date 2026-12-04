@@ -49,6 +49,7 @@ hivemux open there (bin/hivemux-show; Tab in the open-path popup) sets @hivemux-
 경로를 한 줄에 하나씩 적는다: 파일마다 여기 /tmp/hivemux-show-<uid>/ 로 복사해 연다.
 """
 import os, re, shlex, shutil, signal, socket, subprocess, sys, tarfile, tempfile, threading, time, urllib.parse
+import hivemux_i18n          # the screen's language, one place for every helper / 화면 언어, 모든 도우미가 한곳에서
 
 DATA = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "hivemux", "ports")
 # ports also opened to this Mac's Wi-Fi, for a phone on the same network (the port list's p): <host> -> remote
@@ -254,14 +255,14 @@ def display_name():
     return v or computer_name() or me()
 
 
-def ko():
+def ui_lang():
     v = os.environ.get("HIVEMUX_LANG") or subprocess.run(["tmux", "show", "-gqv", "@hivemux-lang"],
                                                          capture_output=True, text=True).stdout.strip()
-    return (v or os.environ.get("LANG", "")).startswith("ko")
+    return hivemux_i18n.norm(v)
 
 
 def tr(k, e):
-    return k if KO else e
+    return hivemux_i18n.tr(k, e, LANG)
 
 
 def free(port):
@@ -752,7 +753,7 @@ def listing():
                     print(f"http://localhost:{lp}  ←  {name}:{rp}  {cmd.strip()}")
 
 
-KO = ko()
+LANG = ui_lang()
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "--list":
         listing()

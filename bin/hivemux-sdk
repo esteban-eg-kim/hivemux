@@ -30,6 +30,7 @@ Environment (from bin/hivemux-claude) / 환경 (bin/hivemux-claude 가 준다):
   HIVEMUX_SDK_PROJECT   the project (tmux session) / 프로젝트 (tmux 세션)
 """
 import base64, glob, json, os, re, shutil, subprocess, sys, time
+import hivemux_i18n          # the screen's language, one place for every helper / 화면 언어, 모든 도우미가 한곳에서
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 DATA = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "hivemux")
@@ -52,8 +53,8 @@ def tr(ko, en):
     # tmux 에는 한 번만 묻는다: 입력창은 키마다, 틱마다 그리는데 매번 tmux 를 불러 입력이 버벅였다
     if not LANG:
         v = os.environ.get("HIVEMUX_LANG") or tmux("show", "-gqv", "@hivemux-lang").strip()
-        LANG.append((v or os.environ.get("LANG", "")).startswith("ko"))
-    return ko if LANG[0] else en
+        LANG.append(hivemux_i18n.norm(v))
+    return hivemux_i18n.tr(ko, en, LANG[0])
 
 
 def tmux(*a):

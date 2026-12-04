@@ -12,6 +12,7 @@ first, so Enter alone never confirms. Without a terminal it exits 1 (no).
   ←→ / Tab choose / 고르기    Enter run / 실행    y ok / 확인    n, Esc cancel / 취소
 """
 import os, re, select, shutil, subprocess, sys, termios, tty, unicodedata
+import hivemux_i18n          # the screen's language, one place for every helper / 화면 언어, 모든 도우미가 한곳에서
 
 TMUX = shutil.which("tmux") or "/opt/homebrew/bin/tmux"
 TEXT, T2 = (230, 233, 239), (154, 163, 178)
@@ -26,7 +27,7 @@ RST, BOLD = "\x1b[0m", "\x1b[1m"
 def tr(ko, en):
     v = os.environ.get("HIVEMUX_LANG") or subprocess.run([TMUX, "show", "-gqv", "@hivemux-lang"], capture_output=True,
                                                          text=True, stdin=subprocess.DEVNULL).stdout.strip()
-    return ko if (v or os.environ.get("LANG", "")).startswith("ko") else en
+    return hivemux_i18n.tr(ko, en, hivemux_i18n.norm(v))
 
 
 def width(s):

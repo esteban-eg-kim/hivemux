@@ -25,7 +25,8 @@
 PATH="$(printf '%s' "$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin" | awk -v RS=: '$0 != "" && !s[$0]++ { printf "%s%s", n++ ? ":" : "", $0 }')"   # each folder once / 폴더마다 한 번씩
 export PATH
 TMUX_BIN="$(command -v tmux || echo /opt/homebrew/bin/tmux)"
-say() { local v="${HIVEMUX_LANG:-$("$TMUX_BIN" show -gqv @hivemux-lang 2>/dev/null)}"; if [[ "${v:-$LANG}" == ko* ]]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
+say() { local v="${HIVEMUX_LANG:-$("$TMUX_BIN" show -gqv @hivemux-lang 2>/dev/null)}"; v="${v:-${LC_ALL:-$LANG}}"
+  case "$v" in ko*) printf '%s' "$1" ;; en*|C|C.*|POSIX|"") printf '%s' "$2" ;; *) python3 "$HM_BIN/hivemux_i18n.py" tr "$v" "$2" 2>/dev/null || printf '%s' "$2" ;; esac; }
 t() { "$TMUX_BIN" "$@" 2>/dev/null; }
 HM_BIN="$(cd "$(dirname "$(realpath "$0" 2>/dev/null || echo "$0")")" && pwd)"
 STATE_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/hivemux"

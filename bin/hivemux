@@ -47,7 +47,7 @@ usage() {
 hivemux $VERSION — see every Claude Code session in one tmux sidebar
 
 Usage:
-  hivemux setup [--yes] [--no-keys] [--no-ghostty] [--remote|--no-remote] [--lang=en|ko]
+  hivemux setup [--yes] [--no-keys] [--no-ghostty] [--remote|--no-remote] [--lang=auto|en|ko|ja]
                        install plugins and add hivemux to tmux, Ghostty and Claude Code
   hivemux terminal <ghostty|iterm|wezterm|kitty|alacritty|terminal> [--off]
                        make that terminal open every window in hivemux (--off: stop)
@@ -363,7 +363,6 @@ terminal() {
 
 again() {
   local blk; blk="$(sed -n "/^$BEGIN\$/,/^$END\$/p" "$TMUX_CONF" 2>/dev/null)"
-  HLANG="$(printf '%s\n' "$blk" | sed -n 's/^set -g @hivemux-lang //p' | head -1)"
   if printf '%s\n' "$blk" | grep -q 'keys\.tmux'; then KEYS=yes; else KEYS=no; fi
   # Remote Control stays as it is either way: setup only ever turns it on / Remote Control 은 어느 쪽이든 그대로: setup 은 켜기만 한다
   REMOTE=no
@@ -409,14 +408,17 @@ setup() {
   "$HM_BIN/hivemux-plugins" install || { bad "could not download plugins"; exit 1; }
 
   step "3/5 tmux ($TMUX_CONF)"
-  [ -n "$HLANG" ] || { case "${LC_ALL:-${LANG:-}}" in ko*) HLANG=ko ;; *) HLANG=en ;; esac; }
+  # the language: --lang is kept like a choice in Settings; without it the Mac's language, read each time tmux
+  # starts (share/hivemux.tmux), so changing the Mac's language changes hivemux's too
+  # 언어: --lang 은 설정에서 고른 것처럼 저장한다. 없으면 tmux 가 시작할 때마다 Mac 의 언어를 읽으므로
+  # (share/hivemux.tmux) Mac 의 언어를 바꾸면 hivemux 의 언어도 바뀐다
+  [ -n "$HLANG" ] && printf '%s\n' "$HLANG" > "$DATA/lang"
   # -q: nothing on a computer that shares this file and has no hivemux / -q: 이 파일을 함께 쓰는데 hivemux 가 없는 컴퓨터에서는 아무것도
-  local block="set -g @hivemux-lang $HLANG
-source-file -q \"$CUR_SH/share/hivemux.tmux\""
+  local block="source-file -q \"$CUR_SH/share/hivemux.tmux\""
   if [ "$KEYS" = ask ] && ask "Use recommended keys? (prefix Ctrl+A, since Claude Code uses Ctrl+B; | and - splits)" y; then KEYS=yes; fi
   [ "$KEYS" = yes ] && block="$block
 source-file -q \"$CUR_SH/share/keys.tmux\""
-  put_block "$TMUX_CONF" "$block" && ok "added hivemux block (language: $HLANG)"
+  put_block "$TMUX_CONF" "$block" && ok "added hivemux block (language: $(cat "$DATA/lang" 2>/dev/null || echo auto))"
 
   step "4/5 Claude Code hooks ($CLAUDE_SETTINGS)"
   mkdir -p "$(dirname "$CLAUDE_SETTINGS")"; [ -f "$CLAUDE_SETTINGS" ] || echo '{}' > "$CLAUDE_SETTINGS"

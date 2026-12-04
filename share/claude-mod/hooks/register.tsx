@@ -72,13 +72,26 @@ async function measure($: EngineInterface, w: Where, context: SessionContextUsag
   await tmux($, argv.slice(0, -1))
 }
 
+// a language beyond Korean and English: its table, share/lang/XX.json next to hivemux's bin (bin/hivemux_i18n.py),
+// read once / 한국어와 영어 밖의 언어: 그 표, hivemux 의 bin 옆 share/lang/XX.json (bin/hivemux_i18n.py). 한 번만 읽는다
+const tables: Record<string, Record<string, string>> = {}
+async function table($: EngineInterface, lang: string, bin: string) {
+  if (!/^[a-z]{2,3}$/.test(lang) || lang === 'ko' || lang === 'en' || !bin) return {}
+  if (!tables[lang]) {
+    const raw = await $.fs.read(bin.replace(/\/bin\/?$/, '') + `/share/lang/${lang}.json`).catch(() => '')
+    try { tables[lang] = raw ? JSON.parse(raw) : {} } catch { tables[lang] = {} }
+  }
+  return tables[lang]
+}
+
 // what hivemux keeps on the pane: the team role, the diet under way, the language
 async function look($: EngineInterface, w: Where) {
   if (!w.id) return
-  const out = await tmux($, ['display', '-p', '-t', w.id, '#{@hivemux-rolename}\t#{@hivemux-diet}\t#{@hivemux-lang}'])
+  const out = await tmux($, ['display', '-p', '-t', w.id, '#{@hivemux-rolename}\t#{@hivemux-diet}\t#{@hivemux-lang}\t#{@hivemux-bin}'])
   if (!out || out.exitCode !== 0) return
-  const [role = '', diet = '', lang = ''] = out.stdout.replace(/\n$/, '').split('\t')
-  const p: Pane = { role, diet, lang }
+  const [role = '', diet = '', raw = '', bin = ''] = out.stdout.replace(/\n$/, '').split('\t')
+  const lang = (raw || 'en').slice(0, 2).toLowerCase()
+  const p: Pane = { role, diet, lang, words: await table($, lang, bin) }
   await update($, pane, () => p)
 }
 
@@ -150,12 +163,13 @@ export const register: Register = on => {
     const p = await read($, pane)
     if (!w.id || !r || e.props.hasSurvey) return next(e)
     const ko = (p?.lang || 'ko').startsWith('ko')
+    const en = (s: string) => p?.words?.[s] || s     // English, or its line in share/lang / 영어, 또는 share/lang 의 그 줄
     const { Box, Text } = $.ui.resolve(e)
     const pct = r.window ? Math.round((r.tokens / r.window) * 100) : 0
     const diet = p?.diet
       ? ko
         ? { pending: '다이어트 대기', notes: '노트 정리 중', clear: '새로 시작하는 중', after: '새로 시작함', compacting: '줄이는 중' }[p.diet] ?? p.diet
-        : { pending: 'diet waiting', notes: 'writing notes', clear: 'starting fresh', after: 'fresh start', compacting: 'compacting' }[p.diet] ?? p.diet
+        : en({ pending: 'diet waiting', notes: 'writing notes', clear: 'starting fresh', after: 'fresh start', compacting: 'compacting' }[p.diet] ?? p.diet)
       : ''
     const limit = (label: string, v?: number) =>
       v === undefined ? null : (
@@ -167,9 +181,9 @@ export const register: Register = on => {
       <Box marginTop={1}>
         <Text color="yellow">hivemux</Text>
         {p?.role ? <Text>{` · ${p.role}`}</Text> : null}
-        <Text dimColor>{` · ${ko ? '컨텍스트' : 'context'} ${k(r.tokens)}/${k(r.window)} (${pct}%)`}</Text>
-        {limit(ko ? '5시간' : '5h', r.fiveHour)}
-        {limit(ko ? `${w.account === 'default' ? '' : w.account + ' '}주간` : `${w.account === 'default' ? '' : w.account + ' '}week`, r.week)}
+        <Text dimColor>{` · ${ko ? '컨텍스트' : en('context')} ${k(r.tokens)}/${k(r.window)} (${pct}%)`}</Text>
+        {limit(ko ? '5시간' : en('5h'), r.fiveHour)}
+        {limit(ko ? `${w.account === 'default' ? '' : w.account + ' '}주간` : `${w.account === 'default' ? '' : w.account + ' '}${en('week')}`, r.week)}
         {diet ? <Text color="cyan">{` · ${diet}`}</Text> : null}
       </Box>
     )

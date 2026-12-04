@@ -18,8 +18,8 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const $ = s => document.querySelector(s);
-let L = (navigator.language || 'ko').startsWith('ko') ? 'ko' : 'en';
-const tr = (ko, en) => L === 'ko' ? ko : en;
+let L = (navigator.language || 'en').slice(0, 2).toLowerCase();   // until /state says / /state 가 알려 줄 때까지
+const tr = (ko, en) => hmTr(L, ko, en);   // other languages: share/office/i18n.js / 다른 언어: share/office/i18n.js
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 
@@ -666,7 +666,7 @@ function buildLobby(F, p) {
       c.beginPath(); for (let a = 0; a < 6; a++) { const t = Math.PI / 6 + a * Math.PI / 3; c.lineTo(x + Math.cos(t) * (R - 2), yy + Math.sin(t) * (R - 2)); } c.closePath();
       c.fillStyle = k++ < fill ? '#f6b42c' : '#5a4220'; c.fill(); c.strokeStyle = '#8a6420'; c.lineWidth = 2; c.stroke();
     }
-    c.fillStyle = '#ffe6a6'; c.font = '700 26px -apple-system, sans-serif'; c.fillText(L === 'ko' ? `오늘 꿀 ${n}칸` : `Honey today: ${n}`, 22, h - 22);
+    c.fillStyle = '#ffe6a6'; c.font = '700 26px -apple-system, sans-serif'; c.fillText(tr(`오늘 꿀 ${n}칸`, `Honey today: ${n}`), 22, h - 22);
   });
   block(g, 4.8, 3.2, .25, C.woodDark, -5.4, y, -5.75); grid.block(-7.8, -5.9, -3, -5.6, .25);
   put(g, geo('hw', () => new THREE.PlaneGeometry(4.4, 2.6)), new THREE.MeshStandardMaterial({ map: W.honeyWall, roughness: .5, emissive: 0x332000, emissiveIntensity: .25 }), -5.4, y + 1.8, -5.61, { cast: false });
@@ -1271,7 +1271,7 @@ const TV = { x: .6, z: -2 }, TV_ON = new THREE.MeshBasicMaterial({ color: 0x9cc8
 const RES_GLOW = new THREE.MeshBasicMaterial({ color: 0xffd68a, transparent: true, opacity: .35, depthWrite: false, side: THREE.DoubleSide });
 const VACANT = new THREE.MeshBasicMaterial({ transparent: true, map: canvasTex(256, 96, c => {
   c.fillStyle = '#fffaf0'; c.fillRect(0, 0, 256, 96); c.strokeStyle = '#b33a2a'; c.lineWidth = 6; c.strokeRect(4, 4, 248, 88);
-  c.fillStyle = '#b33a2a'; c.font = '800 46px -apple-system, "Apple SD Gothic Neo", sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(L === 'ko' ? '빈집' : 'VACANT', 128, 50);
+  c.fillStyle = '#b33a2a'; c.font = '800 46px -apple-system, "Apple SD Gothic Neo", sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(tr('빈집', 'VACANT'), 128, 50);
 }) });
 const lateNight = () => { const h = new Date(skyTime()).getHours(); return h >= 23 || h < 6; };   // "always day / night" too / "늘 낮 / 늘 밤" 도
 const HOME_DO = ['tv', 'read', 'phone'];

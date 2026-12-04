@@ -5,9 +5,10 @@
 #                                        width: 사이드바 폭만 (오른쪽 클릭 메뉴 "사이드바 폭")
 HM_BIN="$(cd "$(dirname "$(realpath "$0" 2>/dev/null || echo "$0")")" && pwd)"
 TMUX_BIN="$(command -v tmux || echo /opt/homebrew/bin/tmux)"
-# UI language: HIVEMUX_LANG > tmux @hivemux-lang (set by hivemux setup) > LANG
-# 화면 언어: HIVEMUX_LANG > tmux @hivemux-lang (hivemux setup 이 정함) > LANG
-say() { local v="${HIVEMUX_LANG:-$("$TMUX_BIN" show -gqv @hivemux-lang 2>/dev/null)}"; if [[ "${v:-$LANG}" == ko* ]]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
+# UI language: HIVEMUX_LANG > tmux @hivemux-lang (share/hivemux.tmux: Settings, or the Mac's language) > LANG
+# 화면 언어: HIVEMUX_LANG > tmux @hivemux-lang (share/hivemux.tmux: 설정, 또는 Mac 의 언어) > LANG
+say() { local v="${HIVEMUX_LANG:-$("$TMUX_BIN" show -gqv @hivemux-lang 2>/dev/null)}"; v="${v:-${LC_ALL:-$LANG}}"
+  case "$v" in ko*) printf '%s' "$1" ;; en*|C|C.*|POSIX|"") printf '%s' "$2" ;; *) python3 "$HM_BIN/hivemux_i18n.py" tr "$v" "$2" 2>/dev/null || printf '%s' "$2" ;; esac; }
 client="$1"
 if [ "$2" = width ]; then
   "$HM_BIN/hivemux-modal" "$client" -E -w 40 -h 9 -b rounded \

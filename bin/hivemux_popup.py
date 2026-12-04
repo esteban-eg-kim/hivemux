@@ -7,6 +7,7 @@ colors, text widths, drawing a screen without it blinking, keys, and the raw ter
     from hivemux_popup import tr, fg, bg, BG, frame, keys, Screen, ...
 """
 import os, re, select, shutil, subprocess, sys, termios, time, tty, unicodedata
+import hivemux_i18n          # the screen's language, one place for every helper / 화면 언어, 모든 도우미가 한곳에서
 
 TMUX = shutil.which("tmux") or "/opt/homebrew/bin/tmux"
 
@@ -21,13 +22,13 @@ _lang = [0.0, ""]
 
 
 def lang():
-    """"ko" or "en": HIVEMUX_LANG, else tmux @hivemux-lang (hivemux setup, the settings), else LANG. Asked of tmux at
+    """"en", "ko", "ja"...: HIVEMUX_LANG, else tmux @hivemux-lang (share/hivemux.tmux), else LANG. Asked of tmux at
     most once a second: a popup asked it for every word it drew, some 7 ms each, and a held arrow key outran it
-    "ko" 또는 "en": HIVEMUX_LANG, 없으면 tmux @hivemux-lang (hivemux setup, 설정), 없으면 LANG. tmux 에는 1초에 한 번만
+    "en", "ko", "ja"...: HIVEMUX_LANG, 없으면 tmux @hivemux-lang (share/hivemux.tmux), 없으면 LANG. tmux 에는 1초에 한 번만
     묻는다: 팝업은 그리는 말마다 물어 (한 번에 7ms 쯤) 누르고 있는 화살표 키를 따라가지 못했다"""
     if time.time() - _lang[0] > 1:
-        _lang[:] = [time.time(), os.environ.get("HIVEMUX_LANG") or tmux("show", "-gqv", "@hivemux-lang").strip()]
-    return "ko" if (_lang[1] or os.environ.get("LANG", "")).startswith("ko") else "en"
+        _lang[:] = [time.time(), hivemux_i18n.norm(os.environ.get("HIVEMUX_LANG") or tmux("show", "-gqv", "@hivemux-lang").strip())]
+    return _lang[1]
 
 
 def forget_lang():
@@ -36,7 +37,7 @@ def forget_lang():
 
 
 def tr(ko, en):
-    return ko if lang() == "ko" else en
+    return hivemux_i18n.tr(ko, en, lang())
 
 
 # ── colors / 색 ──

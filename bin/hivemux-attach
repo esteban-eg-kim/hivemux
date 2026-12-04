@@ -22,11 +22,16 @@ HM_BIN="$(cd "$(dirname "$(realpath "$0" 2>/dev/null || echo "$0")")" && pwd)"
 # HIVEMUX_SOCKET=name selects a separate tmux socket (used for testing)
 t() { "$TMUX_BIN" ${HIVEMUX_SOCKET:+-L "$HIVEMUX_SOCKET"} ${HIVEMUX_CONF:+-f "$HIVEMUX_CONF"} "$@"; }
 
-# UI language before the server is up: HIVEMUX_LANG > hivemux setup's line in ~/.tmux.conf > LANG
-# 서버가 뜨기 전의 화면 언어: HIVEMUX_LANG > ~/.tmux.conf 의 hivemux setup 줄 > LANG
+# UI language before the server is up, as share/hivemux.tmux will set it: HIVEMUX_LANG > the one chosen in
+# Settings > the Mac's language (bin/hivemux_i18n.py) > LANG. Worked out once (say runs inside $(...), where it would be each time)
+# 서버가 뜨기 전의 화면 언어, share/hivemux.tmux 가 정할 그대로: HIVEMUX_LANG > 설정에서 고른 것 > Mac 의 언어
+# (bin/hivemux_i18n.py) > LANG. 한 번만 정한다 (say 는 $(...) 안에서 불려 거기서 정하면 매번 다시 정한다)
+HM_SAY="${HIVEMUX_LANG:-$(cat "${XDG_DATA_HOME:-$HOME/.local/share}/hivemux/lang" 2>/dev/null)}"
+case "$HM_SAY" in ""|auto) HM_SAY="$(python3 "$HM_BIN/hivemux_i18n.py" auto 2>/dev/null)" ;; esac
+HM_SAY="${HM_SAY:-${LC_ALL:-${LANG:-en}}}"
 say() {
-  local v="${HIVEMUX_LANG:-$(sed -n 's/^set -g @hivemux-lang //p' "$HOME/.tmux.conf" 2>/dev/null | head -1)}"
-  if [[ "${v:-$LANG}" == ko* ]]; then printf '%s' "$1"; else printf '%s' "$2"; fi
+  case "$HM_SAY" in ko*) printf '%s' "$1" ;; en*|C|C.*|POSIX) printf '%s' "$2" ;;
+    *) python3 "$HM_BIN/hivemux_i18n.py" tr "$HM_SAY" "$2" 2>/dev/null || printf '%s' "$2" ;; esac
 }
 note() { printf '\r\033[2K  \033[38;2;154;163;178mhivemux · %s\033[0m' "$1"; }   # one status line, replaced each time / 한 줄 안내, 매번 덮어씀
 

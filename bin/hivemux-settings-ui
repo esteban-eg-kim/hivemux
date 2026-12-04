@@ -22,6 +22,7 @@ tmux 가 시작할 때 share/hivemux.tmux 가 다시 읽는다.
 """
 import os, re, select, shutil, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import hivemux_i18n          # the languages there are / 있는 언어들
 from hivemux_popup import (tmux, lang, forget_lang, tr, TEXT, T2, T3, ACC, SEL_BG, BG, RULE, RST, BOLD, fg, bg, width, frame, keys, Screen)  # what the popups share / 팝업이 함께 쓰는 것
 
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -84,8 +85,11 @@ def settings():
     nick = tmux("show", "-gqv", "@hivemux-mac-name").strip()
     ed = tmux("show", "-gqv", "@hivemux-editor").strip() or \
         ("vscode" if os.path.exists("/Applications/Visual Studio Code.app") else "default")
+    langs = [("auto", tr("자동 (Mac 의 언어)", "Auto (the Mac's language)"))] + list(hivemux_i18n.available().items())
     return [
-        ("lang", tr("언어", "Language"), [("ko", "한국어"), ("en", "English")], 0 if lang() == "ko" else 1),
+        # the language: auto follows the Mac's (share/hivemux.tmux), then each language with a file (bin/hivemux_i18n.py)
+        # 언어: 자동은 Mac 의 언어를 따른다 (share/hivemux.tmux), 그다음 파일이 있는 언어마다 (bin/hivemux_i18n.py)
+        ("lang", tr("언어", "Language"), langs, next((i for i, (k, _) in enumerate(langs) if k == (read("lang") or "auto")), 0)),
         ("anim", tr("애니메이션", "Animation"), [("on", tr("켜기", "on")), ("off", tr("끄기", "off"))], 0 if anim else 1),
         # the sidebar's look (bin/hivemux_sidebar_view.py THEME): grey tiles, or each project in its own colour
         # 사이드바 모양 (bin/hivemux_sidebar_view.py THEME): 회색 판, 또는 프로젝트마다 제 색
@@ -126,7 +130,7 @@ def settings():
 
 def apply(key, value):
     if key in ("lang", "theme"):
-        tmux("set", "-g", "@hivemux-" + key, value)
+        tmux("set", "-g", "@hivemux-" + key, hivemux_i18n.auto() if value == "auto" else value)
         save(key, value)
         forget_lang()           # the new language at once / 새 언어를 바로
         # the sidebars read the language and the theme when they start / 사이드바는 시작할 때 언어와 테마를 읽는다
@@ -320,7 +324,7 @@ def pick_width():
                 y = 2 + i
                 rows_y[y] = i
                 on = i == sel
-                val = (f"‹ {w}칸 ›" if lang() == "ko" else f"‹ {w} cols ›") if i == len(PRESETS) else tr(f"{w}칸", f"{w} cols")
+                val = tr(f"‹ {w}칸 ›", f"‹ {w} cols ›") if i == len(PRESETS) else tr(f"{w}칸", f"{w} cols")
                 mark = tr("  지금", "  now") if w == now else ""
                 line = f"   {name}"
                 pad = " " * max(1, 14 - width(line))

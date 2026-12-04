@@ -23,6 +23,7 @@ PDF, 페이지는 브라우저). 그래서 Claude 가 여기서 찍은 스크린
 복사해 연다 (bin/hivemux-ports).
 """
 import os, re, shutil, subprocess, sys, time
+import hivemux_i18n          # the screen's language, one place for every helper / 화면 언어, 모든 도우미가 한곳에서
 
 TMUX = shutil.which("tmux") or "/opt/homebrew/bin/tmux"
 OS = os.path.join(os.path.dirname(os.path.realpath(__file__)), "hivemux-os")   # open, copy on macOS or Linux / macOS 나 Linux 에서 열기, 복사
@@ -34,7 +35,7 @@ def tmux(*a):
 
 def tr(ko, en):
     v = os.environ.get("HIVEMUX_LANG") or tmux("show", "-gqv", "@hivemux-lang").strip()
-    return ko if (v or os.environ.get("LANG", "")).startswith("ko") else en
+    return hivemux_i18n.tr(ko, en, hivemux_i18n.norm(v))
 
 
 def looking():

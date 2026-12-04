@@ -43,6 +43,7 @@ $XDG_DATA_HOME/hivemux/hive/; without swiftc the page opens in the browser.
 $XDG_DATA_HOME/hivemux/hive/ 에 둔다. swiftc 가 없으면 브라우저로 연다.
 """
 import functools, glob, hashlib, hmac, http.cookies, http.server, json, os, re, shlex, shutil, signal, socket, stat, subprocess, sys, threading, time, urllib.parse, urllib.request
+import hivemux_i18n          # the screen's language, one place for every helper / 화면 언어, 모든 도우미가 한곳에서
 
 TMUX = shutil.which("tmux") or "/opt/homebrew/bin/tmux"
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -129,8 +130,9 @@ def tmux(*a):
 
 
 def lang():
+    """"en", "ko", "ja"... (bin/hivemux_i18n.py) / 화면 언어"""
     v = os.environ.get("HIVEMUX_LANG") or tmux("show", "-gqv", "@hivemux-lang").strip()
-    return "ko" if (v or os.environ.get("LANG", "")).startswith("ko") else "en"
+    return hivemux_i18n.norm(v)
 
 
 @functools.lru_cache(maxsize=1)
@@ -847,7 +849,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                  [("Set-Cookie", f"hivemux-office-{port}={Handler.secret}; Path=/; HttpOnly; SameSite=Strict"),
                                   ("Content-Security-Policy", "frame-ancestors 'none'"), ("X-Frame-Options", "DENY")])
         # the office as a building / 건물로 본 사무실
-        if path in ("/building.js", "/bees2d.js"):   # the 2D office's bees too / 2D 사무실의 벌도
+        if path in ("/building.js", "/bees2d.js", "/i18n.js"):   # the 2D office's bees, the languages too / 2D 사무실의 벌, 언어도
             with open(os.path.join(SHARE, path[1:]), "rb") as f:
                 return self.send(200, f.read(), "text/javascript; charset=utf-8")
         if path.startswith("/vendor/"):    # three.js for the 3D office, served from share/office/vendor / 3D 사무실용 three.js
@@ -857,6 +859,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send(404, "{}")
             with open(full, "rb") as f:
                 return self.send(200, f.read(), "text/javascript; charset=utf-8")
+        # a language's table (share/lang/XX.json, read by share/office/i18n.js) / 한 언어의 표 (share/office/i18n.js 가 읽는다)
+        m = re.fullmatch(r"/lang/([a-z]{2,3})\.json", path)
+        if m:
+            full = os.path.join(os.path.dirname(SHARE), "lang", m.group(1) + ".json")
+            if not os.path.isfile(full):
+                return self.send(404, "{}")
+            with open(full, "rb") as f:
+                return self.send(200, f.read(), "application/json; charset=utf-8")
         if path == "/logo.svg":
             with open(os.path.join(os.path.dirname(LOGO), "hivemux-logo.svg"), "rb") as f:
                 return self.send(200, f.read(), "image/svg+xml")
@@ -1069,7 +1079,7 @@ def remote_team(host, args, timeout=15):
 
 
 def tr_(ko, en):
-    return ko if lang() == "ko" else en
+    return hivemux_i18n.tr(ko, en, lang())
 
 
 def remote_projects():
@@ -1370,8 +1380,7 @@ SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 def build_screen(popup):
     """The first build, shown while it runs (in a tmux popup, or in the terminal that ran hivemux office)
     처음 빌드하는 동안 보여 주는 화면 (tmux 팝업, 또는 hivemux office 를 실행한 터미널)"""
-    ko = lang() == "ko"
-    t = lambda k, e: k if ko else e
+    t = tr_
     out = sys.stdout if popup else sys.stderr
     lines = [t("🐝 벌 사무실 창을 준비하고 있어요", "🐝 Getting the bee office window ready"), "",
              t("처음 한 번만 창을 만들어요. 30초쯤 걸려요.", "The window is built once, the first time. It takes about 30 seconds."),
@@ -1470,9 +1479,8 @@ def from_tmux(client):
         port = start_server()
         if client:
             tmux("display", "-c", client, "-d", "6000",
-                 f"🐝 이 컴퓨터에는 화면이 없습니다. hivemux connect 로 붙으면 그쪽에서 열립니다 (http://127.0.0.1:{port}/)"
-                 if lang() == "ko" else
-                 f"🐝 No desktop here. Connect with hivemux connect and it opens there (http://127.0.0.1:{port}/)")
+                 tr_(f"🐝 이 컴퓨터에는 화면이 없습니다. hivemux connect 로 붙으면 그쪽에서 열립니다 (http://127.0.0.1:{port}/)",
+                     f"🐝 No desktop here. Connect with hivemux connect and it opens there (http://127.0.0.1:{port}/)"))
         return
     if app_state()[2] or not swiftc() or not client or running_window():
         open_window()
@@ -1489,7 +1497,6 @@ def open_there(client, team=None):
     @hivemux-office-<Mac>. This Mac's sessions show there next door.
     화면이 붙어 온 Mac 에 창을 열어 달라고 한다: 그 Mac 의 hivemux-ports 가 유지하는 ssh 연결로 채널
     hivemux-paste-<Mac> 을 기다리다가 @hivemux-office-<Mac> 에서 요청을 가져간다. 이 Mac 의 세션은 거기 옆 사무실에 나온다."""
-    ko = lang() == "ko"
     mac = next((l.split(" ", 1)[1] for l in tmux("show", "-gqv", "@hivemux-remote-from").splitlines()
                 if l.split(" ", 1)[0] == client and " " in l), "")
     seen = tmux("show", "-gqv", f"@hivemux-seen-{mac}").strip() if mac else ""
@@ -1505,23 +1512,23 @@ def open_there(client, team=None):
             time.sleep(0.25)
             if tmux("show", "-gqv", opt).strip() != tag:
                 tmux("display", "-c", client, "-d", "3000",
-                     (f"🐝 {name} 에서 팀 화면을 엽니다" if ko else f"🐝 Opening the team page on {name}") if team else
-                     (f"🐝 {name} 에서 벌 사무실을 엽니다" if ko else f"🐝 Opening the bee office on {name}"))
+                     tr_(f"🐝 {name} 에서 팀 화면을 엽니다", f"🐝 Opening the team page on {name}") if team else
+                     tr_(f"🐝 {name} 에서 벌 사무실을 엽니다", f"🐝 Opening the bee office on {name}"))
                 return
         tmux("set", "-gu", opt)      # no answer: an older hivemux there / 대답이 없음: 거기 hivemux 가 예전 것
-        msg = (f"{name} 에서 벌 사무실을 열지 못했습니다. 그 컴퓨터의 hivemux 를 업데이트하세요" if ko
-               else f"Could not open the bee office on {name}. Update hivemux there")
+        msg = tr_(f"{name} 에서 벌 사무실을 열지 못했습니다. 그 컴퓨터의 hivemux 를 업데이트하세요",
+                   f"Could not open the bee office on {name}. Update hivemux there")
     elif mac:
         # it said which computer it is, but its hivemux-ports has not asked for 20 s (gone, HIVEMUX_PORTS=0)
         # 어느 컴퓨터인지는 알렸지만 그 hivemux-ports 가 20초 넘게 묻지 않았다 (끝남, HIVEMUX_PORTS=0)
-        msg = (f"{name} 의 hivemux connect 가 응답하지 않습니다. 그 컴퓨터에서 다시 연결하세요" if ko
-               else f"hivemux connect on {name} does not answer. Connect again from that computer")
+        msg = tr_(f"{name} 의 hivemux connect 가 응답하지 않습니다. 그 컴퓨터에서 다시 연결하세요",
+                   f"hivemux connect on {name} does not answer. Connect again from that computer")
     else:
         # attached with plain ssh, or with a hivemux older than 0.1.23 that does not say which computer it is
         # (a copy left earlier in PATH did that) / 그냥 ssh 로, 또는 어느 컴퓨터인지 알리지 않는 0.1.23 이전
         # hivemux 로 붙었다 (PATH 앞쪽에 남은 옛 사본이 그랬다)
-        msg = ("다른 컴퓨터에서 붙은 화면입니다. 그 컴퓨터에서 최신 hivemux 로 hivemux connect 하면 벌 사무실이 거기 열립니다" if ko
-               else "This screen is attached from another computer. Use hivemux connect from there (an up-to-date hivemux) and the bee office opens there")
+        msg = tr_("다른 컴퓨터에서 붙은 화면입니다. 그 컴퓨터에서 최신 hivemux 로 hivemux connect 하면 벌 사무실이 거기 열립니다",
+                   "This screen is attached from another computer. Use hivemux connect from there (an up-to-date hivemux) and the bee office opens there")
     tmux("display", "-c", client, "-d", "5000", msg)
 
 
